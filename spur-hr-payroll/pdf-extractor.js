@@ -1,7 +1,7 @@
 /* ============================================================================
  * pdf-extractor.js
  * Self-Binding Pilot POS Dropzone (PDF & CSV), PDF.js Coordinate Line
- * Reconstruction, Summary Noise Filter, SA Employee Matching, NSO/NSI
+ * Reconstruction, Auto-Syncing Editable Staff & Rates Vault, NSO/NSI
  * Validation, Break Shortfall & Night-Shift Taxi Engine, and Daily Lock
  * ============================================================================ */
 
@@ -35,10 +35,7 @@
 
   let previewBuckets = {}; // { 'YYYY-MM-DD': [shiftEntry, ...] }
   let activePreviewDate = '';
-
-  function round2(val) {
-    return Math.round((Number(val) || 0) * 100) / 100;
-  }
+  let editingEmpId = null;
 
   function minsToHHMM(totalMins) {
     const mins = Math.max(0, Math.round(Number(totalMins) || 0));
@@ -63,23 +60,16 @@
 
   function normalizeDateToken(str) {
     const s = String(str || '').trim();
-    // YYYY-MM-DD or YYYY/MM/DD
     let m = s.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-    if (m) {
-      return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-    }
-    // DD/MM/YYYY or DD-MM-YYYY
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+
     m = s.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
-    if (m) {
-      return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    }
-    // DD MMM YYYY (e.g. 08 Dec 2026)
+    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+
     m = s.match(/\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/);
     if (m) {
       const monKey = m[2].slice(0, 3).toLowerCase();
-      if (MONTH_MAP[monKey]) {
-        return `${m[3]}-${MONTH_MAP[monKey]}-${m[1].padStart(2, '0')}`;
-      }
+      if (MONTH_MAP[monKey]) return `${m[3]}-${MONTH_MAP[monKey]}-${m[1].padStart(2, '0')}`;
     }
     return null;
   }
@@ -99,13 +89,11 @@
       || document.getElementById('shiftDateInput')
       || document.getElementById('activeDateInput')
       || document.querySelector('#panel-daily input[type="date"]');
-    if (inp && inp.value !== dateStr) {
-      inp.value = dateStr;
-    }
+    if (inp && inp.value !== dateStr) inp.value = dateStr;
   }
 
   /* --------------------------------------------------------------------------
-   * 1. PDF.js Coordinate-Based Line Reconstruction
+   * 1. PDF.js Coordinate-Based Line Reconstruction (with Kerning Gap Repair)
    * -------------------------------------------------------------------------- */
   function ensurePdfJsWorker() {
     if (typeof window.pdfjsLib === 'undefined') return false;
@@ -118,7 +106,7 @@
 
   async function extractLinesFromPdfFile(file) {
     if (!ensurePdfJsWorker()) {
-      throw new Error('PDF.js library is not loaded. Check your internet connection or refresh the page.');
+      throw new Error('PDF.js library is not loaded. Refresh the page.');
     }
     const arrayBuffer = await file.arrayBuffer();
     const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
@@ -134,21 +122,33 @@
         if (!str) return;
         const x = item.transform ? item.transform[4] : 0;
         const y = item.transform ? item.transform[5] : 0;
+        const w = Number(item.width) || 0;
 
-        // Group fragments sharing a Y coordinate within 3.5pt tolerance
         let targetRow = rows.find(r => Math.abs(r.y - y) <= 3.5);
         if (!targetRow) {
           targetRow = { y, cells: [] };
           rows.push(targetRow);
         }
-        targetRow.cells.push({ x, str });
+        targetRow.cells.push({ x, w, str });
       });
 
-      // Sort top-to-bottom (descending PDF Y) and left-to-right (ascending PDF X)
       rows.sort((a, b) => b.y - a.y);
       rows.forEach(r => {
         r.cells.sort((a, b) => a.x - b.x);
-        const joined = r.cells.map(c => c.str).join(' ').replace(/\s+/g, ' ').trim();
+        let joined = '';
+        for (let i = 0; i < r.cells.length; i++) {
+          const curr = r.cells[i];
+          if (i === 0) {
+            joined = curr.str;
+          } else {
+            const prev = r.cells[i - 1];
+            const gap = curr.x - (prev.x + prev.w);
+            // Stitch split glyph fragments (e.g. "Andisw" + "a") when gap is tiny
+            const isLetterSplit = gap < 2.2 && /[A-Za-zÀ-ÿ]$/.test(prev.str) && /^[a-zà-ÿ]/.test(curr.str);
+            joined += (isLetterSplit ? '' : ' ') + curr.str;
+          }
+        }
+        joined = joined.replace(/\s+/g, ' ').trim();
         if (joined) allLines.push(joined);
       });
     }
@@ -157,12 +157,10 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 2. Employee Matching (Pilot POS # + 2 to 4 Word SA Names)
+   * 2. Employee Identification, Auto-Vault Sync & Editable Staff & Rates Vault
    * -------------------------------------------------------------------------- */
   function extractEmployeeIdentifier(line) {
-    let cleaned = String(line || '');
-    // Strip dates, timestamps, NSO/NSI, weekday names, and decimal durations
-    cleaned = cleaned
+    let cleaned = String(line || '')
       .replace(/\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
       .replace(/\b\d{1,2}[-/]\d{1,2}[-/]20\d{2}\b/g, ' ')
       .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2}\b/g, ' ')
@@ -176,7 +174,6 @@
 
     if (!cleaned) return null;
 
-    // Pattern A: Numbered header e.g. "10 Anicia September" or "8 - Jan van Wyk"
     const numMatch = cleaned.match(/^(\d{1,5})\s*(?:-\s*)?([A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Za-zÀ-ÿ'’.-]+){1,4})$/);
     if (numMatch) {
       const words = numMatch[2].split(/\s+/);
@@ -185,7 +182,6 @@
       }
     }
 
-    // Pattern B: Standalone 2- to 4-word name (supporting multi-word SA surnames)
     const nameMatch = cleaned.match(/^([A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Za-zÀ-ÿ'’.-]+){1,4})$/);
     if (nameMatch) {
       const words = nameMatch[1].split(/\s+/);
@@ -212,7 +208,6 @@
       const exact = list.find(e => String(e.fullName || '').trim().toLowerCase() === rawName);
       if (exact) return exact;
 
-      // Token-overlap match (handles middle names or reversed surname/first name)
       const inTokens = rawName.split(/\s+/).filter(t => t.length > 1);
       let best = null;
       let bestScore = 0;
@@ -229,6 +224,301 @@
     }
 
     return null;
+  }
+
+  function autoRegisterMissingPosEmployees(entries) {
+    const store = PayrollStore.getActiveStore();
+    if (!Array.isArray(store.employees)) store.employees = [];
+    let addedCount = 0;
+
+    entries.forEach(entry => {
+      if (entry.empId) return;
+      const existing = matchRosterEmployee(
+        { pilotNumber: entry.pilotNumber, rawName: entry.employeeName },
+        store.employees
+      );
+      if (existing) {
+        entry.empId = existing.id;
+        entry.employeeName = existing.fullName;
+        entry.dept = existing.dept || entry.dept;
+        return;
+      }
+
+      const newEmp = {
+        id: PayrollStore.generateId('emp'),
+        pilotNumber: String(entry.pilotNumber || '').trim(),
+        fullName: String(entry.employeeName || '').trim(),
+        idNumber: '',
+        jobTitle: '',
+        dept: 'UNASSIGNED',
+        payType: 'WEEKLY_HOURLY',
+        rate: 0,
+        monthlyMealAllowance: 0,
+        dailyMealAllowance: 0,
+        startDate: entry.date || PayrollStore.todayISO(),
+        status: 'ACTIVE',
+        taxiEligible: true,
+        uifExempt: false
+      };
+      store.employees.push(newEmp);
+      entry.empId = newEmp.id;
+      addedCount++;
+    });
+
+    if (addedCount > 0) {
+      PayrollStore.saveState();
+    }
+    return addedCount;
+  }
+
+  function formatPayTypeLabel(payType) {
+    if (payType === 'MONTHLY_SALARY' || payType === 'MONTHLY_SALARIED') return 'Monthly Salary';
+    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
+    return 'Weekly Hourly';
+  }
+
+  function findStaffVaultTableBody() {
+    const direct = document.getElementById('employeeTableBody')
+      || document.getElementById('staffTableBody')
+      || document.getElementById('vaultTableBody');
+    if (direct) return direct;
+
+    // Locate the table inside #panel-staff whose header contains "Pilot #" and "ID / Passport"
+    const panel = document.getElementById('panel-staff') || document.body;
+    const tables = Array.from(panel.querySelectorAll('table'));
+    for (const tbl of tables) {
+      if (/Pilot #/i.test(tbl.textContent) && /ID \/ Passport/i.test(tbl.textContent)) {
+        let tbody = tbl.querySelector('tbody');
+        if (!tbody) {
+          tbody = document.createElement('tbody');
+          tbl.appendChild(tbody);
+        }
+        return tbody;
+      }
+    }
+    return null;
+  }
+
+  function loadEmployeeIntoForm(emp) {
+    if (!emp) return;
+    editingEmpId = emp.id;
+
+    const setVal = (selectors, val) => {
+      for (const sel of selectors) {
+        const el = document.querySelector(sel);
+        if (el) {
+          if (el.type === 'checkbox') el.checked = Boolean(val);
+          else el.value = val == null ? '' : String(val);
+          return;
+        }
+      }
+    };
+
+    setVal(['#empPilotNum', '#pilotNumberInput', 'input[placeholder*="14"]'], emp.pilotNumber || '');
+    setVal(['#empFullName', '#fullNameInput', 'input[placeholder*="First Name"]'], emp.fullName || '');
+    setVal(['#empIdNumber', '#idNumberInput', 'input[placeholder*="13-digit"]'], emp.idNumber || '');
+    setVal(['#empJobTitle', '#jobTitleInput', 'input[placeholder*="Griller"]'], emp.jobTitle || emp.role || '');
+    setVal(['#empDept', '#deptSelect'], emp.dept || 'BOH');
+    setVal(['#empPayType', '#payTypeSelect'], emp.payType || 'WEEKLY_HOURLY');
+    setVal(['#empRate', '#rateInput', 'input[placeholder="0.00"]'], emp.rate || 0);
+    setVal(['#empMonthlyMeals', '#mealsInput'], emp.monthlyMealAllowance || emp.dailyMealAllowance || 0);
+    setVal(['#empStartDate', '#startDateInput', '#panel-staff input[type="date"]'], emp.startDate || '');
+    setVal(['#empStatus', '#statusSelect'], emp.status || 'ACTIVE');
+    setVal(['#empTaxiEligible', '#taxiCheckbox', '#panel-staff input[type="checkbox"]'], emp.taxiEligible !== false);
+
+    const saveBtn = document.getElementById('btnSaveEmployee')
+      || Array.from(document.querySelectorAll('#panel-staff button')).find(b => /Save|Update/i.test(b.textContent));
+    if (saveBtn) saveBtn.textContent = `Update ${emp.fullName}`;
+
+    document.getElementById('panel-staff')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function clearEmployeeForm() {
+    editingEmpId = null;
+    const panel = document.getElementById('panel-staff');
+    const form = panel?.querySelector('form');
+    if (form) form.reset();
+    const saveBtn = document.getElementById('btnSaveEmployee')
+      || Array.from(document.querySelectorAll('#panel-staff button')).find(b => /Save|Update/i.test(b.textContent));
+    if (saveBtn) saveBtn.textContent = 'Save Employee';
+  }
+
+  function readEmployeeFormValues() {
+    const panel = document.getElementById('panel-staff') || document;
+    const getVal = selectors => {
+      for (const sel of selectors) {
+        const el = panel.querySelector(sel);
+        if (el) return el.type === 'checkbox' ? el.checked : el.value;
+      }
+      return '';
+    };
+
+    const selects = Array.from(panel.querySelectorAll('select'));
+    const deptVal = getVal(['#empDept', '#deptSelect']) || (selects[0] && selects[0].value) || 'BOH';
+    const payTypeVal = getVal(['#empPayType', '#payTypeSelect']) || (selects[1] && selects[1].value) || 'WEEKLY_HOURLY';
+    const statusVal = getVal(['#empStatus', '#statusSelect']) || (selects[2] && selects[2].value) || 'ACTIVE';
+
+    return {
+      pilotNumber: String(getVal(['#empPilotNum', '#pilotNumberInput', 'input[placeholder*="14"]'])).trim(),
+      fullName: String(getVal(['#empFullName', '#fullNameInput', 'input[placeholder*="First Name"]'])).trim(),
+      idNumber: String(getVal(['#empIdNumber', '#idNumberInput', 'input[placeholder*="13-digit"]'])).trim(),
+      jobTitle: String(getVal(['#empJobTitle', '#jobTitleInput', 'input[placeholder*="Griller"]'])).trim(),
+      dept: deptVal,
+      payType: payTypeVal,
+      rate: Math.round((parseFloat(getVal(['#empRate', '#rateInput', 'input[placeholder="0.00"]'])) || 0) * 100) / 100,
+      monthlyMealAllowance: Math.round((parseFloat(getVal(['#empMonthlyMeals', '#mealsInput'])) || 0) * 100) / 100,
+      startDate: String(getVal(['#empStartDate', '#startDateInput', 'input[type="date"]'])).trim(),
+      status: statusVal || 'ACTIVE',
+      taxiEligible: Boolean(getVal(['#empTaxiEligible', '#taxiCheckbox', 'input[type="checkbox"]']))
+    };
+  }
+
+  function renderStaffVaultTable() {
+    const tbody = findStaffVaultTableBody();
+    if (!tbody) return;
+
+    const store = PayrollStore.getActiveStore();
+    const emps = [...(store.employees || [])].sort((a, b) => {
+      const pA = parseInt(a.pilotNumber, 10);
+      const pB = parseInt(b.pilotNumber, 10);
+      if (!isNaN(pA) && !isNaN(pB) && pA !== pB) return pA - pB;
+      return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+    });
+
+    if (emps.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="11" class="p-6 text-center text-slate-400">No employees in Vault yet. Add staff above or upload a Pilot POS timesheet in Tab 1 to auto-import names.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = emps.map(emp => {
+      const missingId = !emp.idNumber;
+      const missingRate = !(Number(emp.rate) > 0);
+      const missingDept = !emp.dept || emp.dept === 'UNASSIGNED';
+
+      const idCell = missingId
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">Missing ID</span>'
+        : `<span class="font-mono text-slate-700">${PayrollStore.escapeHtml(emp.idNumber)}</span>`;
+
+      const deptCell = missingDept
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBF3E4] text-[#73511B] text-[10px] font-semibold">UNASSIGNED</span>'
+        : `<span class="text-slate-700">${PayrollStore.escapeHtml(emp.dept)}</span>`;
+
+      const rateCell = missingRate
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">R 0.00 (Set Rate)</span>'
+        : `<span class="font-mono font-semibold text-slate-900">${PayrollStore.formatZar(emp.rate)}</span>`;
+
+      return `
+        <tr class="hover:bg-[#EDF3F8] border-b border-[#E5ECF2]">
+          <td class="p-2 font-mono text-slate-600">${PayrollStore.escapeHtml(emp.pilotNumber || '-')}</td>
+          <td class="p-2 font-semibold text-slate-900">${PayrollStore.escapeHtml(emp.fullName)}</td>
+          <td class="p-2">${idCell}</td>
+          <td class="p-2 text-slate-600">${PayrollStore.escapeHtml(emp.jobTitle || emp.role || '-')}</td>
+          <td class="p-2">${deptCell}</td>
+          <td class="p-2 text-slate-600">${PayrollStore.escapeHtml(formatPayTypeLabel(emp.payType))}</td>
+          <td class="p-2 text-right">${rateCell}</td>
+          <td class="p-2 text-right font-mono text-slate-600">${PayrollStore.formatZar(emp.monthlyMealAllowance || emp.dailyMealAllowance || 0)}</td>
+          <td class="p-2 text-center">${emp.taxiEligible !== false ? 'Yes' : 'No'}</td>
+          <td class="p-2 text-center">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${emp.status === 'ACTIVE' ? 'bg-[#E5F3EC] text-[#1E523A]' : 'bg-slate-200 text-slate-600'}">${PayrollStore.escapeHtml(emp.status || 'ACTIVE')}</span>
+          </td>
+          <td class="p-2 text-right whitespace-nowrap space-x-2">
+            <button type="button" data-edit-emp="${PayrollStore.escapeHtml(emp.id)}" class="px-2 py-0.5 rounded bg-[#DCE7F2] hover:bg-[#C8D9EA] text-[#1E3B56] font-semibold text-xs">Edit</button>
+            <button type="button" data-del-emp="${PayrollStore.escapeHtml(emp.id)}" class="text-[#7F2D2D] hover:underline font-semibold text-xs">Delete</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('[data-edit-emp]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-edit-emp');
+        const target = (PayrollStore.getActiveStore().employees || []).find(e => e.id === id);
+        if (target) {
+          loadEmployeeIntoForm(target);
+          PayrollStore.showToast(`Editing ${target.fullName} — update fields above and click Update.`, 'info');
+        }
+      });
+    });
+
+    tbody.querySelectorAll('[data-del-emp]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-del-emp');
+        const store = PayrollStore.getActiveStore();
+        store.employees = (store.employees || []).filter(e => e.id !== id);
+        if (editingEmpId === id) clearEmployeeForm();
+        PayrollStore.saveState();
+        renderStaffVaultTable();
+        PayrollStore.showToast('Employee removed from Vault.', 'info');
+      });
+    });
+  }
+
+  function initStaffVaultBindings() {
+    const panel = document.getElementById('panel-staff');
+    if (!panel || panel.dataset.vaultBound) return;
+    panel.dataset.vaultBound = 'true';
+
+    const form = panel.querySelector('form');
+    const saveHandler = e => {
+      if (e) e.preventDefault();
+      const data = readEmployeeFormValues();
+      if (!data.fullName) {
+        PayrollStore.showToast('Enter the employee Full Name.', 'warning');
+        return;
+      }
+
+      const store = PayrollStore.getActiveStore();
+      if (!Array.isArray(store.employees)) store.employees = [];
+
+      if (editingEmpId) {
+        const idx = store.employees.findIndex(item => item.id === editingEmpId);
+        if (idx >= 0) {
+          store.employees[idx] = Object.assign({}, store.employees[idx], data);
+          PayrollStore.showToast(`Updated ${data.fullName} in Staff Vault.`, 'success');
+        }
+      } else {
+        store.employees.push(Object.assign({
+          id: PayrollStore.generateId('emp'),
+          dailyMealAllowance: 0,
+          uifExempt: false
+        }, data));
+        PayrollStore.showToast(`Saved ${data.fullName} to Staff Vault.`, 'success');
+      }
+
+      // Re-link any unlinked shifts in the current daily preview
+      Object.keys(previewBuckets).forEach(d => {
+        previewBuckets[d] = previewBuckets[d].map(sh => {
+          const matched = matchRosterEmployee({ pilotNumber: sh.pilotNumber, rawName: sh.employeeName }, store.employees);
+          if (matched) {
+            sh.empId = matched.id;
+            sh.employeeName = matched.fullName;
+            sh.dept = matched.dept || sh.dept;
+            sh.taxiEligible = matched.taxiEligible !== false;
+            sh.taxiAmount = (!sh.nsoFlag && sh.taxiTrip > 0 && sh.taxiEligible) ? 10 : 0;
+          }
+          return sh;
+        });
+      });
+
+      clearEmployeeForm();
+      PayrollStore.saveState();
+      renderStaffVaultTable();
+      if (activePreviewDate) renderDailyPreview(activePreviewDate);
+    };
+
+    if (form) {
+      form.addEventListener('submit', saveHandler);
+    } else {
+      const saveBtn = document.getElementById('btnSaveEmployee')
+        || Array.from(panel.querySelectorAll('button')).find(b => /Save|Update/i.test(b.textContent));
+      saveBtn?.addEventListener('click', saveHandler);
+    }
+
+    const clearBtn = document.getElementById('btnClearEmployeeForm')
+      || Array.from(panel.querySelectorAll('button')).find(b => /Clear/i.test(b.textContent));
+    clearBtn?.addEventListener('click', clearEmployeeForm);
+
+    renderStaffVaultTable();
   }
 
   /* --------------------------------------------------------------------------
@@ -262,7 +552,6 @@
       let outM = ev.outMins;
 
       if (outM < inM) {
-        // Post-midnight close: allowed up to 01:00 AM (<= 60 mins)
         if (outM <= 60) {
           outM += 1440;
         } else {
@@ -273,9 +562,7 @@
       }
 
       const segDur = outM - inM;
-      // Ignore accidental micro-punches shorter than 5 minutes
       if (segDur < 5) continue;
-
       validPairs.push({ inM, outM, dur: segDur });
     }
 
@@ -319,7 +606,6 @@
       if (gap > 0) breakMins += gap;
     }
 
-    // Required break: 60m when >10h (600m), 30m when >=8h (480m), 0m under 8h
     const requiredBreakMins = rawMins > 600 ? 60 : (rawMins >= 480 ? 30 : 0);
     const breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
     const finalMins = Math.max(0, rawMins - breakShortfallMins);
@@ -327,8 +613,8 @@
 
     const firstIn = validPairs[0].inM;
     const lastOut = validPairs[validPairs.length - 1].outM;
-    const bceaAlert = finalMins > 660; // > 11.00h
-    const qualifiesTaxi = taxiEligible && lastOut > 1080; // Strictly after 18:00 (including post-midnight >1440)
+    const bceaAlert = finalMins > 660;
+    const qualifiesTaxi = taxiEligible && lastOut > 1080;
 
     return {
       id: PayrollStore.generateId('shf'),
@@ -361,7 +647,7 @@
   function parsePilotLines(lines, fallbackDateStr) {
     let currentReportDate = fallbackDateStr || getSelectedDailyDate();
     let currentEmpMeta = null;
-    const grouped = new Map(); // key: `${dateStr}__${empKey}`
+    const grouped = new Map();
 
     function addEvent(dateStr, empMeta, eventObj) {
       const empKey = (empMeta.pilotNumber || empMeta.rawName || 'UNKNOWN').toLowerCase();
@@ -377,16 +663,12 @@
       if (!line) return;
       const lower = ` ${line.toLowerCase()} `;
 
-      // Step 2: Discard summary/total rows BEFORE inspecting timestamps
-      if (SUMMARY_KEYWORDS.some(kw => lower.includes(kw))) {
-        return;
-      }
+      if (SUMMARY_KEYWORDS.some(kw => lower.includes(kw))) return;
 
       const timeMatches = line.match(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi) || [];
       const hasNso = /\bNSO\b/i.test(line);
       const hasNsi = /\bNSI\b/i.test(line);
 
-      // Discard header lines when no punch timestamps are present
       if (timeMatches.length === 0 && !hasNso && !hasNsi && HEADER_KEYWORDS.some(kw => lower.includes(kw))) {
         const hdrDate = normalizeDateToken(line);
         if (hdrDate && !/printed on/i.test(lower)) currentReportDate = hdrDate;
@@ -434,16 +716,13 @@
           return;
         }
 
-        // When 3 timestamps appear on a single row, first two are Time In & Time Out (ignore 3rd printed duration)
-        const inStr = timeMatches[0];
-        const outStr = timeMatches[1];
         addEvent(shiftDate, rowEmp, {
           hasNsi: false,
           hasNso: false,
-          inStr,
-          outStr,
-          inMins: parseTimeTokenToMins(inStr),
-          outMins: parseTimeTokenToMins(outStr)
+          inStr: timeMatches[0],
+          outStr: timeMatches[1],
+          inMins: parseTimeTokenToMins(timeMatches[0]),
+          outMins: parseTimeTokenToMins(timeMatches[1])
         });
       }
     });
@@ -465,7 +744,6 @@
     rawLines.forEach(line => {
       const trimmed = line.trim();
       if (!trimmed) return;
-      // Split CSV columns respecting quotes
       const cols = trimmed.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || trimmed.split(',');
       const joined = cols.map(c => c.replace(/^"|"$/g, '').trim()).filter(Boolean).join(' ');
       if (joined) convertedLines.push(joined);
@@ -475,7 +753,7 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 5. Preview Table Rendering, Manual Override & Day Locking
+   * 5. Preview Table Rendering (Strictly Scoped Inside #panel-daily)
    * -------------------------------------------------------------------------- */
   function ensurePreviewContainer() {
     let tbody = document.getElementById('dailyPreviewTableBody')
@@ -484,8 +762,14 @@
 
     if (tbody) return tbody;
 
-    const panel = document.getElementById('panel-daily') || document.body;
+    // Strictly target #panel-daily (or first tab panel) — NEVER document.body
+    const panel = document.getElementById('panel-daily')
+      || document.querySelector('[id^="panel-"]:first-of-type')
+      || document.querySelector('main > div:first-child');
+    if (!panel) return null;
+
     const wrapper = document.createElement('div');
+    wrapper.id = 'dailyPreviewWrapper';
     wrapper.className = 'mt-4 bg-white border border-[#D8E2EC] rounded-lg overflow-hidden shadow-sm';
     wrapper.innerHTML = `
       <div class="bg-[#DCE7F2] px-4 py-2.5 border-b border-[#B9CDE0] flex flex-wrap justify-between items-center gap-2">
@@ -537,13 +821,16 @@
     }
 
     tbody.innerHTML = rows.map((r, idx) => {
+      const matchedEmp = r.empId ? (store.employees || []).find(e => e.id === r.empId) : null;
+      const incompleteProfile = matchedEmp && (!matchedEmp.idNumber || !(Number(matchedEmp.rate) > 0) || matchedEmp.dept === 'UNASSIGNED');
+
       let badge = '<span class="px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] border border-[#BFE0CF] text-[10px] font-semibold">Valid</span>';
       if (r.nsoFlag) {
         badge = `<span class="px-2 py-0.5 rounded-full bg-[#FBEAEA] text-[#7F2D2D] border border-[#E7BDBD] text-[10px] font-semibold">${PayrollStore.escapeHtml(r.nsoReason || 'NSO Void')}</span>`;
       } else if (r.bceaAlert) {
         badge = '<span class="px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] border border-[#EAD6B3] text-[10px] font-semibold">BCEA &gt;11h</span>';
-      } else if (!r.empId) {
-        badge = '<span class="px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] border border-[#EAD6B3] text-[10px] font-semibold">Unmatched Staff</span>';
+      } else if (incompleteProfile) {
+        badge = '<span class="px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] border border-[#EAD6B3] text-[10px] font-semibold">Complete Profile in Tab 3</span>';
       }
 
       if (r.locked) {
@@ -644,6 +931,7 @@
 
     const fallbackDate = getSelectedDailyDate();
     let totalRows = 0;
+    let newlyAddedStaff = 0;
     const datesUpdated = new Set();
 
     for (const file of files) {
@@ -663,6 +951,7 @@
 
         Object.keys(extractedMap).forEach(d => {
           const list = extractedMap[d] || [];
+          newlyAddedStaff += autoRegisterMissingPosEmployees(list);
           if (!previewBuckets[d]) previewBuckets[d] = [];
           previewBuckets[d] = previewBuckets[d].concat(list);
           totalRows += list.length;
@@ -678,8 +967,12 @@
     if (sortedDates.length > 0) {
       setSelectedDailyDate(sortedDates[0]);
       renderDailyPreview(sortedDates[0]);
+      renderStaffVaultTable();
+      const extraNote = newlyAddedStaff > 0
+        ? ` (${newlyAddedStaff} staff auto-added to Tab 3 Vault for editing)`
+        : '';
       PayrollStore.showToast(
-        `Extracted ${totalRows} shift(s) across ${sortedDates.length} day(s) from ${files.length} file(s).`,
+        `Extracted ${totalRows} shift(s) across ${sortedDates.length} day(s)${extraNote}.`,
         'success'
       );
     } else {
@@ -724,7 +1017,6 @@
       dropZone.dataset.posBound = 'true';
       dropZone.style.cursor = 'pointer';
 
-      // Click anywhere on dashed box -> open File Explorer
       dropZone.addEventListener('click', e => {
         if (e.target === fileInput) return;
         if (dropZone.tagName === 'LABEL' && dropZone.control === fileInput) return;
@@ -732,14 +1024,12 @@
         fileInput.click();
       });
 
-      // File Explorer selection
       fileInput.addEventListener('change', e => {
         if (e.target.files && e.target.files.length > 0) {
           handleUploadedFiles(e.target.files);
         }
       });
 
-      // Drag & Drop handlers
       ['dragenter', 'dragover'].forEach(evtName => {
         dropZone.addEventListener(evtName, e => {
           e.preventDefault();
@@ -764,7 +1054,6 @@
       });
     }
 
-    // Bind date switcher & Lock Day button
     const dateInp = document.getElementById('dailyDateInput')
       || document.getElementById('shiftDateInput')
       || document.getElementById('activeDateInput')
@@ -776,6 +1065,9 @@
     (document.getElementById('btnLockDay') || document.getElementById('lockDayBtn'))
       ?.addEventListener('click', lockCurrentPreviewDay);
 
+    initStaffVaultBindings();
+    window.addEventListener('stateChanged', renderStaffVaultTable);
+
     activePreviewDate = getSelectedDailyDate();
     renderDailyPreview(activePreviewDate);
   }
@@ -785,7 +1077,8 @@
     parsePilotLines,
     parseCsvText,
     renderDailyPreview,
-    lockCurrentPreviewDay
+    lockCurrentPreviewDay,
+    renderStaffVaultTable
   };
   global.PosExtractor = global.PdfExtractor;
 
