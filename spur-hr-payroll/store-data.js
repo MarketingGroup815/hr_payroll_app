@@ -1,851 +1,217 @@
-(function () {
+/* ============================================================================
+ * store-data.js
+ * Single Source of Truth: State, Storage Migration, Date Helpers, SARS PAYE,
+ * SA ID Age Rebates, Staff Vault UI, Register Dropdowns & Event Bus
+ * ============================================================================ */
+
+(function (global) {
   'use strict';
 
-  var STORAGE_KEY = 'hospitality_hr_payroll_suite_v1';
-
-  var DEFAULT_SA_PUBLIC_HOLIDAYS = [
-    '2026-01-01',
-    '2026-03-21',
-    '2026-04-03',
-    '2026-04-06',
-    '2026-04-27',
-    '2026-05-01',
-    '2026-06-16',
-    '2026-08-09',
-    '2026-08-10',
-    '2026-09-24',
-    '2026-12-16',
-    '2026-12-25',
-    '2026-12-26'
+  const STORAGE_KEY = 'hospitality_payroll_suite_v1';
+  const LEGACY_KEYS = [
+    'hospitality_payroll_v2',
+    'hospitality_payroll_v1',
+    'spur_payroll_data',
+    'sab_payroll_v1',
+    'payroll_app_state'
   ];
 
-  var LEGACY_SAMPLE_IDS = {
-    emp_spur_01: true,
-    emp_spur_02: true,
-    emp_spur_03: true,
-    emp_spur_04: true,
-    emp_spur_05: true,
-    emp_spur_06: true,
-    emp_spur_07: true,
-    emp_spur_08: true,
-    emp_spur_09: true,
-    emp_spur_10: true,
-    emp_spur_11: true,
-    emp_spur_12: true,
-    emp_spur_13: true
+  const STORES = {
+    SAB: { code: 'SAB', name: 'Sabino Canyon Spur', shortName: 'Sabino Canyon Spur', location: 'Malmesbury' },
+    TDK: { code: 'TDK', name: 'The Daily Coffee Café Knysna', shortName: 'The Daily Coffee Café', location: 'Knysna' },
+    '1702': { code: '1702', name: '1702 Heritage Kitchen', shortName: '1702 Heritage Kitchen', location: 'Durbanville Hills' }
   };
 
-  function buildSpurWagesRoster() {
-    return [
-      {
-        id: 'emp_sab_01',
-        pilotNumber: '',
-        fullName: 'Bongiwe Nxedlana',
-        pdfAlias: '',
-        idNumber: '7803190480087',
-        permitExpiry: '',
-        startDate: '2024-09-06',
-        jobTitle: 'Salad / Dishes',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_02',
-        pilotNumber: '',
-        fullName: 'Busisiwe Siqwephu',
-        pdfAlias: '',
-        idNumber: '9509251112083',
-        permitExpiry: '',
-        startDate: '2023-12-10',
-        jobTitle: 'Salad / Dishes',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_03',
-        pilotNumber: '',
-        fullName: 'Belinda Phekezela',
-        pdfAlias: '',
-        idNumber: '9101280311082',
-        permitExpiry: '',
-        startDate: '2026-12-03',
-        jobTitle: 'Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'New Bank Acc'
-      },
-      {
-        id: 'emp_sab_04',
-        pilotNumber: '',
-        fullName: 'Chantal Wynand',
-        pdfAlias: '',
-        idNumber: '8401230180087',
-        permitExpiry: '',
-        startDate: '2025-03-26',
-        jobTitle: 'Tex-Mex / Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_05',
-        pilotNumber: '',
-        fullName: 'Charlene Fanele',
-        pdfAlias: '',
-        idNumber: '9308131221085',
-        permitExpiry: '',
-        startDate: '2026-12-03',
-        jobTitle: 'BOH All Rounder',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'New Bank Acc'
-      },
-      {
-        id: 'emp_sab_06',
-        pilotNumber: '',
-        fullName: 'Chuma Nyatela',
-        pdfAlias: '',
-        idNumber: '9308280693084',
-        permitExpiry: '',
-        startDate: '2026-02-09',
-        jobTitle: 'Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_07',
-        pilotNumber: '',
-        fullName: 'Esethu Adonis',
-        pdfAlias: '',
-        idNumber: '0104130225089',
-        permitExpiry: '',
-        startDate: '2026-10-05',
-        jobTitle: 'BOH All Rounder',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: false,
-        status: 'INACTIVE',
-        notes: 'Immediate Resign 30/11/2026; New Bank Acc'
-      },
-      {
-        id: 'emp_sab_08',
-        pilotNumber: '',
-        fullName: 'Luzuko Willie',
-        pdfAlias: '',
-        idNumber: '9106236094088',
-        permitExpiry: '',
-        startDate: '2026-04-15',
-        jobTitle: 'Chipper',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_09',
-        pilotNumber: '',
-        fullName: 'Mbalentle Vuthela',
-        pdfAlias: '',
-        idNumber: '0509011338084',
-        permitExpiry: '',
-        startDate: '2026-08-07',
-        jobTitle: 'Tex-Mex / Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_10',
-        pilotNumber: '',
-        fullName: 'Mthokozisi Siphoko',
-        pdfAlias: '',
-        idNumber: '9910275639085',
-        permitExpiry: '',
-        startDate: '2025-10-12',
-        jobTitle: 'Griller',
-        dept: 'BOH',
-        payType: 'WEEKLY_FIXED',
-        rate: 1600,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_11',
-        pilotNumber: '',
-        fullName: 'Musa Mzilikazi',
-        pdfAlias: '',
-        idNumber: '0509190756080',
-        permitExpiry: '',
-        startDate: '2024-07-05',
-        jobTitle: 'Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_12',
-        pilotNumber: '',
-        fullName: 'Phumla Tyesi',
-        pdfAlias: '',
-        idNumber: '9204201363081',
-        permitExpiry: '',
-        startDate: '2024-06-01',
-        jobTitle: 'Tex-Mex',
-        dept: 'BOH',
-        payType: 'WEEKLY_FIXED',
-        rate: 1616,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Borrowed R3500'
-      },
-      {
-        id: 'emp_sab_13',
-        pilotNumber: '',
-        fullName: 'Rethabile Lefata',
-        pdfAlias: '',
-        idNumber: '9910240776089',
-        permitExpiry: '',
-        startDate: '2026-07-20',
-        jobTitle: 'Dishwasher',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_14',
-        pilotNumber: '',
-        fullName: 'Samuel Mkhwanazi',
-        pdfAlias: '',
-        idNumber: '0006015224089',
-        permitExpiry: '',
-        startDate: '2026-04-24',
-        jobTitle: 'Chipper /Sculler',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_15',
-        pilotNumber: '',
-        fullName: 'Sinelizwe Vellum',
-        pdfAlias: '',
-        idNumber: '0307250907085',
-        permitExpiry: '',
-        startDate: '2026-03-27',
-        jobTitle: 'Making',
-        dept: 'BOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_16',
-        pilotNumber: '',
-        fullName: 'Anicia Alexis September',
-        pdfAlias: 'Anicia September',
-        idNumber: '0508100611088',
-        permitExpiry: '',
-        startDate: '2025-09-09',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_17',
-        pilotNumber: '',
-        fullName: 'Chandre Moses',
-        pdfAlias: '',
-        idNumber: '0711060631084',
-        permitExpiry: '',
-        startDate: '2025-12-11',
-        jobTitle: 'Child Minder',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_18',
-        pilotNumber: '',
-        fullName: 'Jayden Swartz',
-        pdfAlias: '',
-        idNumber: '0210246275080',
-        permitExpiry: '',
-        startDate: '2025-12-08',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_19',
-        pilotNumber: '',
-        fullName: 'Jordan Kamupungu',
-        pdfAlias: '',
-        idNumber: '322024156F32',
-        permitExpiry: '',
-        startDate: '2026-12-05',
-        jobTitle: 'Runner',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'New Bank Acc'
-      },
-      {
-        id: 'emp_sab_20',
-        pilotNumber: '',
-        fullName: 'Kalina Fikster',
-        pdfAlias: '',
-        idNumber: '7911030096086',
-        permitExpiry: '',
-        startDate: '2026-04-06',
-        jobTitle: 'Runner/Child Minder',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_21',
-        pilotNumber: '',
-        fullName: 'Lee-Ann Fielies',
-        pdfAlias: '',
-        idNumber: '0010020042080',
-        permitExpiry: '',
-        startDate: '2026-10-12',
-        jobTitle: 'Runner',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'New Bank Acc'
-      },
-      {
-        id: 'emp_sab_22',
-        pilotNumber: '',
-        fullName: 'Lee-Ann Jacobus',
-        pdfAlias: '',
-        idNumber: '8511050271087',
-        permitExpiry: '',
-        startDate: '2025-08-01',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_23',
-        pilotNumber: '',
-        fullName: 'Lisa Mashayanyika',
-        pdfAlias: '',
-        idNumber: 'EN227548',
-        permitExpiry: '2025-10-21',
-        startDate: '2024-06-17',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Permit Waiver (21/10/2025 Waiver)'
-      },
-      {
-        id: 'emp_sab_24',
-        pilotNumber: '',
-        fullName: 'Lubabalo Motsai',
-        pdfAlias: '',
-        idNumber: '0109015241085',
-        permitExpiry: '',
-        startDate: '2026-07-29',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_25',
-        pilotNumber: '',
-        fullName: 'Lucia Mudukuti',
-        pdfAlias: '',
-        idNumber: 'BE257628',
-        permitExpiry: '2026-11-30',
-        startDate: '2024-05-27',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Permit Waiver (30/11/2026 Waiver)'
-      },
-      {
-        id: 'emp_sab_26',
-        pilotNumber: '',
-        fullName: 'Lydine Gynor Ronelda Felix',
-        pdfAlias: 'Lydine Felix',
-        idNumber: '9905070037081',
-        permitExpiry: '',
-        startDate: '2025-11-02',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_27',
-        pilotNumber: '',
-        fullName: 'Masentle Rapatsinyana',
-        pdfAlias: '',
-        idNumber: '9504080468087',
-        permitExpiry: '',
-        startDate: '2024-06-17',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_28',
-        pilotNumber: '',
-        fullName: 'Meagael Wynand',
-        pdfAlias: '',
-        idNumber: '0608010351088',
-        permitExpiry: '',
-        startDate: '2026-07-23',
-        jobTitle: 'Child Minder',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_29',
-        pilotNumber: '',
-        fullName: 'Olivia Jones',
-        pdfAlias: 'Olivia Jones (Vusi)',
-        idNumber: 'AE224091',
-        permitExpiry: '',
-        startDate: '2024-07-09',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_30',
-        pilotNumber: '',
-        fullName: 'Pamela Mbenzi',
-        pdfAlias: '',
-        idNumber: '9201270340081',
-        permitExpiry: '',
-        startDate: '2024-05-18',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_31',
-        pilotNumber: '',
-        fullName: 'Piet Pieterson',
-        pdfAlias: '',
-        idNumber: '8201085186084',
-        permitExpiry: '',
-        startDate: '2026-10-02',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_32',
-        pilotNumber: '',
-        fullName: 'Rowan Garwe',
-        pdfAlias: '',
-        idNumber: 'BE063409',
-        permitExpiry: '2025-09-12',
-        startDate: '1988-09-23',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Permit Waiver (12/09/2025 Waiver); New Bank Acc'
-      },
-      {
-        id: 'emp_sab_33',
-        pilotNumber: '',
-        fullName: 'Sophie Khwayi',
-        pdfAlias: '',
-        idNumber: '9110040846089',
-        permitExpiry: '',
-        startDate: '2026-07-28',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'New Bank Acc'
-      },
-      {
-        id: 'emp_sab_34',
-        pilotNumber: '',
-        fullName: 'Takunda Machakaire',
-        pdfAlias: '',
-        idNumber: 'AE199888',
-        permitExpiry: '',
-        startDate: '2023-12-04',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_35',
-        pilotNumber: '',
-        fullName: 'Zizipho Rolomana',
-        pdfAlias: '',
-        idNumber: '9312240447086',
-        permitExpiry: '',
-        startDate: '2026-07-28',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_36',
-        pilotNumber: '',
-        fullName: 'John Wynand',
-        pdfAlias: '',
-        idNumber: '8405055207081',
-        permitExpiry: '',
-        startDate: '2023-11-01',
-        jobTitle: 'BOH Manager',
-        dept: 'MGMT',
-        payType: 'WEEKLY_FIXED',
-        rate: 1842,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_37',
-        pilotNumber: '',
-        fullName: 'Andiswa Madlebe',
-        pdfAlias: 'Andiswa Dyantyi',
-        idNumber: '8504160713080',
-        permitExpiry: '',
-        startDate: '2022-05-21',
-        jobTitle: 'BOH Manager',
-        dept: 'MGMT',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_38',
-        pilotNumber: '',
-        fullName: 'Carel Christiaan Stassen',
-        pdfAlias: 'Cornelius Stassen',
-        idNumber: '0606195426089',
-        permitExpiry: '',
-        startDate: '2025-09-29',
-        jobTitle: 'BOH /FOH Manager',
-        dept: 'MGMT',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_sab_39',
-        pilotNumber: '',
-        fullName: 'Margareth Zass',
-        pdfAlias: 'Margareth Zass MONTHLY',
-        idNumber: '8110040063082',
-        permitExpiry: '',
-        startDate: '2026-11-02',
-        jobTitle: 'Cashier',
-        dept: 'MGMT',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 0,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: 'R500pm Increase until R10k'
-      },
-      {
-        id: 'emp_sab_40',
-        pilotNumber: '',
-        fullName: 'Vusumuzi Nchenga',
-        pdfAlias: 'Vusi Ngwenya',
-        idNumber: 'AE729412',
-        permitExpiry: '',
-        startDate: '2024-02-10',
-        jobTitle: 'FOH Manager',
-        dept: 'MGMT',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: ''
-      }
-    ];
+  /* --------------------------------------------------------------------------
+   * 1. Date & Calendar Helpers (SAST-Safe Local Noon Parsing)
+   * -------------------------------------------------------------------------- */
+  function todayISO() {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
   }
 
-  function isLegacySampleRoster(employees) {
-    if (!Array.isArray(employees) || employees.length === 0) return false;
-    var sampleHits = 0;
-    for (var i = 0; i < employees.length; i++) {
-      var emp = employees[i] || {};
-      if (LEGACY_SAMPLE_IDS[emp.id] || emp.fullName === 'Andiswa Mkhize' || emp.fullName === 'Carel van der Merwe') {
-        sampleHits++;
-      }
-    }
-    return sampleHits >= 2;
+  function parseLocalDate(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return new Date();
+    const clean = isoStr.slice(0, 10);
+    const parts = clean.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return new Date();
+    return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
   }
 
-  function createEmptyStore(id, name, seedEmployees) {
-    return {
-      id: id,
-      name: name,
-      employees: Array.isArray(seedEmployees) ? seedEmployees : [],
-      dailyShifts: {},
-      lockedDates: {},
-      breakages: [],
-      uniforms: [],
-      loans: [],
-      leaves: [],
-      weeklyOverrides: {},
-      monthlyOverrides: {}
-    };
+  function formatLocalISO(dateObj) {
+    const yyyy = dateObj.getFullYear();
+    const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(dateObj.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
   }
 
-  function createDefaultState() {
-    return {
-      version: 2,
-      activeStoreId: 'spur_sabino',
-      activeWeekStart: '2026-11-30',
-      activeMonth: '2026-12',
-      importShiftDate: '2026-11-30',
-      publicHolidays: DEFAULT_SA_PUBLIC_HOLIDAYS.slice(),
-      stores: {
-        spur_sabino: createEmptyStore('spur_sabino', 'Sabino Canyon Spur (Malmesbury)', buildSpurWagesRoster()),
-        tdk_knysna: createEmptyStore('tdk_knysna', 'The Daily Coffee Café (Knysna)', []),
-        heritage_1702: createEmptyStore('heritage_1702', '1702 Heritage Kitchen (Durbanville Hills)', [])
-      }
-    };
+  function addDaysISO(isoStr, days) {
+    const d = parseLocalDate(isoStr);
+    d.setDate(d.getDate() + days);
+    return formatLocalISO(d);
   }
 
-  function parseISODate(dateStr) {
-    if (!dateStr || typeof dateStr !== 'string') return null;
-    var m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!m) return null;
-    var dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
-    return isNaN(dt.getTime()) ? null : dt;
+  function getMondayOfWeek(dateInput) {
+    const d = dateInput instanceof Date ? new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate(), 12, 0, 0) : parseLocalDate(dateInput || todayISO());
+    const day = d.getDay(); // 0=Sun, 1=Mon ... 6=Sat
+    const diff = day === 0 ? -6 : 1 - day;
+    d.setDate(d.getDate() + diff);
+    return formatLocalISO(d);
   }
 
-  function formatISODate(dt) {
-    if (!(dt instanceof Date) || isNaN(dt.getTime())) return '';
-    var y = dt.getFullYear();
-    var m = String(dt.getMonth() + 1).padStart(2, '0');
-    var d = String(dt.getDate()).padStart(2, '0');
-    return y + '-' + m + '-' + d;
+  function getSundayOfWeek(weekStartISO) {
+    return addDaysISO(getMondayOfWeek(weekStartISO), 6);
   }
 
-  function addDaysISO(dateStr, days) {
-    var dt = parseISODate(dateStr);
-    if (!dt) return dateStr;
-    dt.setDate(dt.getDate() + Number(days || 0));
-    return formatISODate(dt);
-  }
-
-  function getMondayOfDate(dateStr) {
-    var dt = parseISODate(dateStr) || new Date();
-    var day = dt.getDay();
-    var diff = day === 0 ? -6 : 1 - day;
-    dt.setDate(dt.getDate() + diff);
-    return formatISODate(dt);
-  }
-
-  function formatShortDisplayDate(dateStr) {
-    var dt = parseISODate(dateStr);
-    if (!dt) return dateStr || '';
-    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return String(dt.getDate()).padStart(2, '0') + ' ' + months[dt.getMonth()];
-  }
-
-  function getWeekDates(mondayStr, publicHolidays) {
-    var mon = getMondayOfDate(mondayStr);
-    var hols = Array.isArray(publicHolidays) ? publicHolidays : DEFAULT_SA_PUBLIC_HOLIDAYS;
-    var dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    var result = [];
-    for (var i = 0; i < 7; i++) {
-      var iso = addDaysISO(mon, i);
-      result.push({
+  function getWeekDates(weekStartISO) {
+    const mon = getMondayOfWeek(weekStartISO);
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const iso = addDaysISO(mon, i);
+      const d = parseLocalDate(iso);
+      const shortLabel = `${String(d.getDate()).padStart(2, '0')} ${monthNames[d.getMonth()]}`;
+      days.push({
+        dateStr: iso,
         iso: iso,
-        dayIndex: i,
+        dayShort: dayNames[i],
         dayName: dayNames[i],
-        shortLabel: dayNames[i] + ' ' + formatShortDisplayDate(iso),
-        isSunday: i === 6,
-        isPublicHoliday: hols.indexOf(iso) !== -1
+        shortDate: shortLabel,
+        shortLabel: shortLabel,
+        dayIndex: i,
+        isSunday: i === 6
       });
     }
-    return result;
+    return days;
   }
 
-  function getLastFridayOfMonth(ymStr) {
-    if (!ymStr || !/^\d{4}-\d{2}$/.test(ymStr)) return '';
-    var parts = ymStr.split('-');
-    var y = Number(parts[0]);
-    var m = Number(parts[1]);
-    var lastDay = new Date(y, m, 0, 12, 0, 0);
+  function getLastFridayOfMonth(monthStr) {
+    const cleanMonth = (monthStr || todayISO().slice(0, 7)).slice(0, 7);
+    const [yyyy, mm] = cleanMonth.split('-').map(Number);
+    const lastDay = new Date(yyyy, mm, 0, 12, 0, 0);
     while (lastDay.getDay() !== 5) {
       lastDay.setDate(lastDay.getDate() - 1);
     }
-    return formatISODate(lastDay);
+    const dateStr = formatLocalISO(lastDay);
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const label = `Fri, ${String(lastDay.getDate()).padStart(2, '0')} ${monthNames[lastDay.getMonth()]} ${lastDay.getFullYear()}`;
+    return { dateStr, label };
   }
 
-  function formatCurrency(val) {
-    var num = Number(val);
-    if (!isFinite(num)) num = 0;
-    var neg = num < 0;
-    var abs = Math.abs(num).toFixed(2);
-    var parts = abs.split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-    return (neg ? '-R ' : 'R ') + parts.join('.');
+  function getWeeksForMonth(monthStr) {
+    const targetMonth = (monthStr || todayISO().slice(0, 7)).slice(0, 7);
+    const [yyyy, mm] = targetMonth.split('-').map(Number);
+    const firstOfMonth = new Date(yyyy, mm - 1, 1, 12, 0, 0);
+    let cursorMon = getMondayOfWeek(formatLocalISO(firstOfMonth));
+    const weeks = [];
+    for (let i = 0; i < 6; i++) {
+      const wkEnd = getSundayOfWeek(cursorMon);
+      if (wkEnd.slice(0, 7) === targetMonth) {
+        weeks.push(cursorMon);
+      }
+      cursorMon = addDaysISO(cursorMon, 7);
+    }
+    return weeks;
+  }
+
+  /* --------------------------------------------------------------------------
+   * 2. SA ID Parsing, SARS 2026/27 PAYE & UIF Helpers
+   * -------------------------------------------------------------------------- */
+  function extractDobAndAgeFromSaId(idNumber, referenceDateStr) {
+    const raw = String(idNumber || '').replace(/\s+/g, '');
+    if (!/^\d{13}$/.test(raw)) {
+      return { dob: null, age: null, valid: false };
+    }
+    const yy = parseInt(raw.slice(0, 2), 10);
+    const mm = parseInt(raw.slice(2, 4), 10);
+    const dd = parseInt(raw.slice(4, 6), 10);
+    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) {
+      return { dob: null, age: null, valid: false };
+    }
+    const refDate = parseLocalDate(referenceDateStr || todayISO());
+    const refYearTwoDigit = refDate.getFullYear() % 100;
+    const fullYear = yy <= refYearTwoDigit ? 2000 + yy : 1900 + yy;
+    const dobDate = new Date(fullYear, mm - 1, dd, 12, 0, 0);
+    if (dobDate.getMonth() !== mm - 1 || dobDate.getDate() !== dd) {
+      return { dob: null, age: null, valid: false };
+    }
+    let age = refDate.getFullYear() - fullYear;
+    const mDiff = refDate.getMonth() - (mm - 1);
+    if (mDiff < 0 || (mDiff === 0 && refDate.getDate() < dd)) {
+      age--;
+    }
+    return {
+      dob: formatLocalISO(dobDate),
+      age: Math.max(0, age),
+      valid: true
+    };
+  }
+
+  function calcMonthlyPaye2027(monthlyTaxableGross, age) {
+    const gross = Math.max(0, Number(monthlyTaxableGross) || 0);
+    if (gross <= 0) return 0;
+    const annual = gross * 12;
+
+    // SARS 2026/2027 Progressive Income Tax Brackets
+    let grossTax = 0;
+    if (annual <= 245100) {
+      grossTax = annual * 0.18;
+    } else if (annual <= 383100) {
+      grossTax = 44118 + (annual - 245100) * 0.26;
+    } else if (annual <= 530200) {
+      grossTax = 79998 + (annual - 383100) * 0.31;
+    } else if (annual <= 695800) {
+      grossTax = 125599 + (annual - 530200) * 0.36;
+    } else if (annual <= 887000) {
+      grossTax = 185215 + (annual - 695800) * 0.39;
+    } else if (annual <= 1878600) {
+      grossTax = 259783 + (annual - 887000) * 0.41;
+    } else {
+      grossTax = 666339 + (annual - 1878600) * 0.45;
+    }
+
+    // Age Rebates (Primary R17,820 -> R8,250/mo threshold under 65)
+    let rebate = 17820;
+    if (typeof age === 'number' && !isNaN(age)) {
+      if (age >= 65) rebate += 9765;
+      if (age >= 75) rebate += 3249;
+    }
+
+    const netAnnual = Math.max(0, grossTax - rebate);
+    return Math.round((netAnnual / 12) * 100) / 100;
+  }
+
+  function calcUif(remuneration, uifExempt) {
+    if (uifExempt) {
+      return { employee: 0, employer: 0, total: 0, cappedRemuneration: 0 };
+    }
+    const gross = Math.max(0, Number(remuneration) || 0);
+    const capped = Math.min(gross, 17712);
+    const emp = Math.round(capped * 0.01 * 100) / 100;
+    const er = Math.round(capped * 0.01 * 100) / 100;
+    return {
+      employee: emp,
+      employer: er,
+      total: Math.round((emp + er) * 100) / 100,
+      cappedRemuneration: capped
+    };
+  }
+
+  function formatZar(val) {
+    const num = Number(val) || 0;
+    const sign = num < 0 ? '-' : '';
+    const abs = Math.abs(num).toFixed(2);
+    const [intPart, decPart] = abs.split('.');
+    const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return `${sign}R ${withCommas}.${decPart}`;
   }
 
   function escapeHtml(str) {
-    if (str === null || str === undefined) return '';
-    return String(str)
+    return String(str == null ? '' : str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -853,720 +219,739 @@
       .replace(/'/g, '&#39;');
   }
 
-  var listeners = {};
-
-  function on(eventName, fn) {
-    if (!listeners[eventName]) listeners[eventName] = [];
-    listeners[eventName].push(fn);
+  function generateId(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
-  function emit(eventName, payload) {
-    var list = listeners[eventName] || [];
-    for (var i = 0; i < list.length; i++) {
-      try {
-        list[i](payload);
-      } catch (err) {
-        console.error('HRPApp listener error [' + eventName + ']:', err);
-      }
-    }
+  /* --------------------------------------------------------------------------
+   * 3. Employee Normalization & Department Routing
+   * -------------------------------------------------------------------------- */
+  function normalizePayType(raw) {
+    const v = String(raw || '').toUpperCase().trim();
+    if (v === 'HOURLY' || v === 'WEEKLY_HOURLY') return 'WEEKLY_HOURLY';
+    if (v === 'FIXED' || v === 'WEEKLY_FIXED') return 'WEEKLY_FIXED';
+    if (v === 'SALARY' || v === 'MONTHLY' || v === 'MONTHLY_SALARIED') return 'MONTHLY_SALARIED';
+    return 'WEEKLY_HOURLY';
   }
 
-  function toast(msg, type) {
-    var el = document.getElementById('toastBanner');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = 'fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold transition-all duration-200 ';
-    if (type === 'error') {
-      el.className += 'bg-rose-600 text-white';
-    } else if (type === 'warn') {
-      el.className += 'bg-amber-600 text-white';
-    } else {
-      el.className += 'bg-slate-900 text-white';
+  function normalizeDept(rawDept, rawRole) {
+    const d = String(rawDept || '').toUpperCase().trim();
+    const r = String(rawRole || '').toLowerCase();
+    if (d === 'CHILD_MINDER' || /child\s*minder/i.test(r)) return 'CHILD_MINDER';
+    if (d === 'MGMT' || d === 'MANAGER' || d === 'MANAGER_SPLIT') return 'MANAGER_SPLIT';
+    if (d === 'MANAGER_BOH') return 'MANAGER_BOH';
+    if (d === 'MANAGER_FOH') return 'MANAGER_FOH';
+    if (d === 'BOH') return 'BOH';
+    return 'FOH';
+  }
+
+  function getPnlDeptGroup(emp) {
+    const dept = normalizeDept(emp && emp.dept, emp && emp.role);
+    if (dept === 'BOH' || dept === 'CHILD_MINDER' || dept === 'MANAGER_BOH') return 'BOH';
+    if (dept === 'MANAGER_SPLIT') return 'SPLIT';
+    return 'FOH';
+  }
+
+  function normalizeEmployee(emp) {
+    const statusRaw = String(emp.status || 'ACTIVE').toUpperCase().trim();
+    const status = (statusRaw === 'INACTIVE' || statusRaw === 'RESIGNED' || statusRaw === 'TERMINATED') ? 'RESIGNED' : 'ACTIVE';
+    const dept = normalizeDept(emp.dept, emp.role);
+    return {
+      id: emp.id || generateId('emp'),
+      pilotNumber: String(emp.pilotNumber != null ? emp.pilotNumber : (emp.pilotNo != null ? emp.pilotNo : '')).trim(),
+      fullName: String(emp.fullName || emp.name || '').trim(),
+      idNumber: String(emp.idNumber || emp.saId || '').trim(),
+      taxNumber: String(emp.taxNumber || '').trim(),
+      dept: dept,
+      role: String(emp.role || emp.jobTitle || '').trim(),
+      payType: normalizePayType(emp.payType),
+      rate: Number(emp.rate || emp.hourlyRate || emp.salary || 0) || 0,
+      dailyMealAllowance: Number(emp.dailyMealAllowance || emp.mealAllowance || 0) || 0,
+      taxiEligible: Boolean(emp.taxiEligible),
+      uifExempt: Boolean(emp.uifExempt),
+      uifNonContribReason: String(emp.uifNonContribReason || '').trim(),
+      permitExpiry: String(emp.permitExpiry || '').trim(),
+      startDate: String(emp.startDate || '').trim(),
+      endDate: String(emp.endDate || '').trim(),
+      status: status,
+      bankName: String(emp.bankName || '').trim(),
+      bankAccount: String(emp.bankAccount || '').trim(),
+      branchCode: String(emp.branchCode || '').trim()
+    };
+  }
+
+  /* --------------------------------------------------------------------------
+   * 4. State Creation, Migration & Persistence
+   * -------------------------------------------------------------------------- */
+  function createEmptyStore(storeCode) {
+    return {
+      storeCode: storeCode,
+      employees: [],
+      dailyLogs: {},
+      weeklyAdjustments: {},
+      monthlyAdjustments: {},
+      breakages: [],
+      uniforms: [],
+      loans: [],
+      leaveRecords: []
+    };
+  }
+
+  function migrateStoreObject(rawStore, storeCode) {
+    const clean = createEmptyStore(storeCode);
+    if (!rawStore || typeof rawStore !== 'object') return clean;
+
+    if (Array.isArray(rawStore.employees)) {
+      clean.employees = rawStore.employees.map(normalizeEmployee);
     }
-    el.classList.remove('hidden');
-    clearTimeout(el._hideTimer);
-    el._hideTimer = setTimeout(function () {
-      el.classList.add('hidden');
-    }, 3400);
+
+    // Migrate dailyLogs OR legacy dailyShifts + lockedDates
+    if (rawStore.dailyLogs && typeof rawStore.dailyLogs === 'object') {
+      clean.dailyLogs = rawStore.dailyLogs;
+    } else if (rawStore.dailyShifts && typeof rawStore.dailyShifts === 'object') {
+      const lockedSet = new Set(Array.isArray(rawStore.lockedDates) ? rawStore.lockedDates : Object.keys(rawStore.lockedDates || {}).filter(k => rawStore.lockedDates[k]));
+      Object.keys(rawStore.dailyShifts).forEach(dateStr => {
+        const val = rawStore.dailyShifts[dateStr];
+        const entries = Array.isArray(val) ? val : (Array.isArray(val && val.entries) ? val.entries : []);
+        clean.dailyLogs[dateStr] = {
+          dateStr: dateStr,
+          locked: lockedSet.has(dateStr) || Boolean(val && val.locked),
+          lockedAt: (val && val.lockedAt) || null,
+          entries: entries
+        };
+      });
+    }
+
+    clean.weeklyAdjustments = Object.assign({}, rawStore.weeklyOverrides || {}, rawStore.weeklyAdjustments || {});
+    clean.monthlyAdjustments = Object.assign({}, rawStore.monthlyOverrides || {}, rawStore.monthlyAdjustments || {});
+    clean.breakages = Array.isArray(rawStore.breakages) ? rawStore.breakages : [];
+    clean.uniforms = Array.isArray(rawStore.uniforms) ? rawStore.uniforms : [];
+    clean.loans = Array.isArray(rawStore.loans) ? rawStore.loans : [];
+    clean.leaveRecords = Array.isArray(rawStore.leaveRecords) ? rawStore.leaveRecords : (Array.isArray(rawStore.leave) ? rawStore.leave : []);
+
+    return clean;
   }
 
   function loadState() {
-    var fallback = createDefaultState();
+    let parsed = null;
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        saveState(fallback);
-        return fallback;
-      }
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') {
-        saveState(fallback);
-        return fallback;
-      }
-
-      var merged = Object.assign({}, fallback, parsed);
-      merged.publicHolidays = Array.isArray(parsed.publicHolidays) && parsed.publicHolidays.length
-        ? parsed.publicHolidays
-        : DEFAULT_SA_PUBLIC_HOLIDAYS.slice();
-
-      merged.stores = Object.assign({}, fallback.stores, parsed.stores || {});
-      var storeIds = Object.keys(merged.stores);
-      var migrated = false;
-
-      for (var i = 0; i < storeIds.length; i++) {
-        var sid = storeIds[i];
-        var st = merged.stores[sid] || {};
-        merged.stores[sid] = {
-          id: sid,
-          name: st.name || (fallback.stores[sid] ? fallback.stores[sid].name : sid),
-          employees: Array.isArray(st.employees) ? st.employees : [],
-          dailyShifts: st.dailyShifts && typeof st.dailyShifts === 'object' ? st.dailyShifts : {},
-          lockedDates: st.lockedDates && typeof st.lockedDates === 'object' ? st.lockedDates : {},
-          breakages: Array.isArray(st.breakages) ? st.breakages : [],
-          uniforms: Array.isArray(st.uniforms) ? st.uniforms : [],
-          loans: Array.isArray(st.loans) ? st.loans : [],
-          leaves: Array.isArray(st.leaves) ? st.leaves : [],
-          weeklyOverrides: st.weeklyOverrides && typeof st.weeklyOverrides === 'object' ? st.weeklyOverrides : {},
-          monthlyOverrides: st.monthlyOverrides && typeof st.monthlyOverrides === 'object' ? st.monthlyOverrides : {}
-        };
-      }
-
-      if (merged.stores.spur_sabino) {
-        var spurEmps = merged.stores.spur_sabino.employees;
-        if (isLegacySampleRoster(spurEmps) || spurEmps.length === 0) {
-          merged.stores.spur_sabino.employees = buildSpurWagesRoster();
-          migrated = true;
-        }
-      }
-
-      if (!merged.stores[merged.activeStoreId]) {
-        merged.activeStoreId = 'spur_sabino';
-      }
-
-      if (migrated) {
-        saveState(merged);
-      }
-      return merged;
-    } catch (err) {
-      console.error('Failed to load HRPApp state:', err);
-      return fallback;
-    }
-  }
-
-  function saveState(targetState) {
-    var st = targetState || HRPApp.state;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-    } catch (err) {
-      console.error('Failed to save HRPApp state:', err);
-      toast('Storage quota warning: export a JSON backup now.', 'error');
-    }
-  }
-
-  function normalizeNameTokens(name) {
-    return String(name || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter(Boolean);
-  }
-
-  function matchEmployee(store, pilotNumber, pdfName) {
-    var targetStore = store || getActiveStore();
-    if (!targetStore || !Array.isArray(targetStore.employees)) return null;
-
-    var cleanPilot = String(pilotNumber || '').trim().replace(/^0+/, '');
-    if (cleanPilot) {
-      for (var i = 0; i < targetStore.employees.length; i++) {
-        var emp = targetStore.employees[i];
-        var empPilot = String(emp.pilotNumber || '').trim().replace(/^0+/, '');
-        if (empPilot && empPilot === cleanPilot) {
-          return emp;
-        }
-      }
-    }
-
-    var rawPdf = String(pdfName || '').trim().toLowerCase();
-    if (!rawPdf) return null;
-
-    for (var j = 0; j < targetStore.employees.length; j++) {
-      var e = targetStore.employees[j];
-      if (String(e.fullName || '').trim().toLowerCase() === rawPdf) return e;
-      if (e.pdfAlias && String(e.pdfAlias).trim().toLowerCase() === rawPdf) return e;
-    }
-
-    var pdfTokens = normalizeNameTokens(rawPdf);
-    if (pdfTokens.length === 0) return null;
-
-    var bestMatch = null;
-    var bestScore = 0;
-    for (var k = 0; k < targetStore.employees.length; k++) {
-      var cand = targetStore.employees[k];
-      var candStrings = [cand.fullName || '', cand.pdfAlias || ''];
-      for (var c = 0; c < candStrings.length; c++) {
-        var candTokens = normalizeNameTokens(candStrings[c]);
-        if (candTokens.length === 0) continue;
-        var hits = 0;
-        for (var t = 0; t < pdfTokens.length; t++) {
-          if (candTokens.indexOf(pdfTokens[t]) !== -1) hits++;
-        }
-        var score = hits / Math.max(pdfTokens.length, candTokens.length);
-        if (hits >= 2 && score > bestScore) {
-          bestScore = score;
-          bestMatch = cand;
-        }
-      }
-    }
-
-    return bestScore >= 0.5 ? bestMatch : null;
-  }
-
-  function evaluateComplianceAlerts() {
-    var store = getActiveStore();
-    var today = parseISODate(HRPApp.state.activeWeekStart) || new Date();
-    var alerts = [];
-
-    if (!store) return alerts;
-
-    for (var i = 0; i < store.employees.length; i++) {
-      var emp = store.employees[i];
-      if (emp.status === 'INACTIVE') continue;
-
-      if (emp.permitExpiry) {
-        var expDt = parseISODate(emp.permitExpiry);
-        if (expDt) {
-          var diffDays = Math.ceil((expDt.getTime() - today.getTime()) / 86400000);
-          if (diffDays < 0) {
-            alerts.push({
-              level: 'danger',
-              employee: emp.fullName,
-              message: emp.fullName + ' work permit/waiver expired on ' + emp.permitExpiry + '.'
-            });
-          } else if (diffDays <= 45) {
-            alerts.push({
-              level: 'warn',
-              employee: emp.fullName,
-              message: emp.fullName + ' work permit/waiver expires on ' + emp.permitExpiry + ' (' + diffDays + ' days).'
-            });
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        parsed = JSON.parse(raw);
+      } else {
+        for (const legacyKey of LEGACY_KEYS) {
+          const legacyRaw = localStorage.getItem(legacyKey);
+          if (legacyRaw) {
+            parsed = JSON.parse(legacyRaw);
+            break;
           }
         }
       }
+    } catch (err) {
+      console.error('Failed to parse saved payroll state:', err);
     }
 
-    var badge = document.getElementById('complianceAlertBadge');
-    if (badge) {
-      if (alerts.length > 0) {
-        badge.textContent = alerts.length + ' Alert' + (alerts.length > 1 ? 's' : '');
-        badge.classList.remove('hidden');
-      } else {
-        badge.classList.add('hidden');
+    const today = todayISO();
+    const defaultMon = getMondayOfWeek(today);
+
+    const state = {
+      activeStore: (parsed && parsed.activeStore && STORES[parsed.activeStore]) ? parsed.activeStore : 'SAB',
+      activeWeekStart: getMondayOfWeek((parsed && parsed.activeWeekStart) || defaultMon),
+      activeImportDate: (parsed && parsed.activeImportDate) || today,
+      activePayrollMonth: (parsed && parsed.activePayrollMonth) || today.slice(0, 7),
+      stores: {
+        SAB: migrateStoreObject(parsed && parsed.stores && parsed.stores.SAB, 'SAB'),
+        TDK: migrateStoreObject(parsed && parsed.stores && parsed.stores.TDK, 'TDK'),
+        '1702': migrateStoreObject(parsed && parsed.stores && parsed.stores['1702'], '1702')
       }
-    }
+    };
 
-    var permitBanner = document.getElementById('permitWarningBanner');
-    if (permitBanner) {
-      if (alerts.length > 0) {
-        permitBanner.innerHTML =
-          '<strong>Compliance Notice (' + alerts.length + '):</strong> ' +
-          alerts.map(function (a) { return escapeHtml(a.message); }).join(' &bull; ');
-        permitBanner.classList.remove('hidden');
-      } else {
-        permitBanner.classList.add('hidden');
-      }
-    }
+    return state;
+  }
 
-    return alerts;
+  let AppState = loadState();
+
+  function saveState(silent) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(AppState));
+    } catch (err) {
+      console.error('localStorage save error:', err);
+      showToast('Warning: Browser storage quota exceeded. Export a JSON backup immediately.', 'error');
+    }
+    if (!silent) {
+      emitStateChanged();
+    }
   }
 
   function getActiveStore() {
-    var st = HRPApp.state;
-    if (!st || !st.stores) return null;
-    return st.stores[st.activeStoreId] || st.stores.spur_sabino || null;
+    if (!AppState.stores[AppState.activeStore]) {
+      AppState.stores[AppState.activeStore] = createEmptyStore(AppState.activeStore);
+    }
+    return AppState.stores[AppState.activeStore];
   }
 
-  function updateCycleLabels() {
-    var st = HRPApp.state;
-    var weekDates = getWeekDates(st.activeWeekStart, st.publicHolidays);
-    var startLbl = formatShortDisplayDate(weekDates[0].iso);
-    var endLbl = formatShortDisplayDate(weekDates[6].iso);
-    var badge = document.getElementById('activeWeekRangeBadge');
-    if (badge) {
-      badge.textContent = startLbl + ' – ' + endLbl;
-    }
+  /* --------------------------------------------------------------------------
+   * 5. Custom Event Bus & Toast Notifications
+   * -------------------------------------------------------------------------- */
+  function emitStateChanged() {
+    window.dispatchEvent(new CustomEvent('stateChanged', { detail: { state: AppState } }));
   }
 
-  function renderLockedDaysStrip() {
-    var container = document.getElementById('lockedDaysChips');
-    var store = getActiveStore();
-    if (!container || !store) return;
+  function emitDayLocked(dateStr, locked) {
+    window.dispatchEvent(new CustomEvent('dayLocked', { detail: { dateStr, locked } }));
+  }
 
-    var weekDates = getWeekDates(HRPApp.state.activeWeekStart, HRPApp.state.publicHolidays);
-    var html = '';
-    for (var i = 0; i < weekDates.length; i++) {
-      var d = weekDates[i];
-      var isLocked = !!store.lockedDates[d.iso];
-      var cls = isLocked
-        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-        : 'bg-slate-100 text-slate-600 border-slate-200';
-      var icon = isLocked ? '🔒' : '🔓';
-      html +=
-        '<button type="button" data-toggle-lock-date="' + d.iso + '" ' +
-        'class="px-2.5 py-1 rounded-lg border text-xs font-medium transition hover:opacity-80 ' + cls + '">' +
-        icon + ' ' + escapeHtml(d.shortLabel) +
-        '</button>';
-    }
-    container.innerHTML = html;
+  function emitImportDateSelected(dateStr) {
+    AppState.activeImportDate = dateStr;
+    saveState(true);
+    window.dispatchEvent(new CustomEvent('importDateSelected', { detail: { dateStr } }));
+  }
 
-    var buttons = container.querySelectorAll('[data-toggle-lock-date]');
-    for (var b = 0; b < buttons.length; b++) {
-      buttons[b].addEventListener('click', function () {
-        var iso = this.getAttribute('data-toggle-lock-date');
-        if (!iso || !store) return;
-        if (store.lockedDates[iso]) {
-          delete store.lockedDates[iso];
-          toast('Unlocked ' + iso + ' for editing.', 'warn');
-        } else {
-          store.lockedDates[iso] = true;
-          toast('Locked ' + iso + '.', 'info');
-        }
-        saveState();
-        renderLockedDaysStrip();
-        emit('shifts:updated', { date: iso });
+  let toastTimer = null;
+  function showToast(message, type) {
+    const el = document.getElementById('toastBanner');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('hidden', 'bg-slate-800', 'bg-emerald-700', 'bg-rose-700', 'bg-amber-600');
+    if (type === 'success') el.classList.add('bg-emerald-700');
+    else if (type === 'error') el.classList.add('bg-rose-700');
+    else if (type === 'warning') el.classList.add('bg-amber-600');
+    else el.classList.add('bg-slate-800');
+
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 3600);
+  }
+
+  /* --------------------------------------------------------------------------
+   * 6. Header Strip, Permit Alerts & Register Employee Dropdown Sync
+   * -------------------------------------------------------------------------- */
+  function renderWeekLockChips() {
+    const container = document.getElementById('lockedDaysChips');
+    if (!container) return;
+    const store = getActiveStore();
+    const weekDays = getWeekDates(AppState.activeWeekStart);
+    container.innerHTML = weekDays.map(wd => {
+      const log = store.dailyLogs[wd.dateStr];
+      const isLocked = Boolean(log && log.locked);
+      const count = (log && Array.isArray(log.entries)) ? log.entries.length : 0;
+      const badgeClass = isLocked
+        ? 'bg-emerald-600 text-white border-emerald-500'
+        : count > 0
+          ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+          : 'bg-slate-700/70 text-slate-300 border-slate-600';
+      const icon = isLocked ? '🔒' : (count > 0 ? '📝' : '○');
+      return `<button type="button" data-chip-date="${wd.dateStr}" class="px-2 py-0.5 rounded border text-xs font-medium transition hover:opacity-90 ${badgeClass}" title="Click to open ${wd.dateStr} in Import tab">${icon} ${wd.dayShort} ${wd.shortDate}</button>`;
+    }).join('');
+
+    container.querySelectorAll('[data-chip-date]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetDate = btn.getAttribute('data-chip-date');
+        switchTab('tab-import');
+        const dateInput = document.getElementById('importShiftDate');
+        if (dateInput) dateInput.value = targetDate;
+        emitImportDateSelected(targetDate);
       });
-    }
+    });
   }
 
-  function formatDeptBadge(dept) {
-    if (dept === 'BOH') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">BOH</span>';
-    if (dept === 'FOH') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">FOH</span>';
-    if (dept === 'MGMT') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800">MGMT</span>';
-    return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">' + escapeHtml(dept || 'STAFF') + '</span>';
-  }
+  function renderPermitComplianceBanner() {
+    const banner = document.getElementById('permitWarningBanner');
+    if (!banner) return;
+    const store = getActiveStore();
+    const today = parseLocalDate(todayISO());
+    const warnings = [];
 
-  function formatPayTypeLabel(payType) {
-    if (payType === 'MONTHLY_SALARY') return 'Monthly Salary';
-    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
-    return 'Hourly';
-  }
-
-  function renderEmployeeTable() {
-    var tbody = document.getElementById('employeeTableBody');
-    var store = getActiveStore();
-    if (!tbody || !store) return;
-
-    var searchEl = document.getElementById('empSearchInput');
-    var statusEl = document.getElementById('empStatusFilter');
-    var query = searchEl ? String(searchEl.value || '').trim().toLowerCase() : '';
-    var statusFilter = statusEl ? String(statusEl.value || 'ALL') : 'ALL';
-
-    var list = store.employees.filter(function (emp) {
-      if (statusFilter !== 'ALL' && emp.status !== statusFilter) return false;
-      if (!query) return true;
-      var hay = [
-        emp.pilotNumber,
-        emp.fullName,
-        emp.pdfAlias,
-        emp.idNumber,
-        emp.jobTitle,
-        emp.dept,
-        emp.notes
-      ].join(' ').toLowerCase();
-      return hay.indexOf(query) !== -1;
+    store.employees.forEach(emp => {
+      if (emp.status !== 'ACTIVE' || !emp.permitExpiry) return;
+      const exp = parseLocalDate(emp.permitExpiry);
+      const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+      if (diffDays < 0) {
+        warnings.push(`${emp.fullName} (EXPIRED ${emp.permitExpiry})`);
+      } else if (diffDays <= 30) {
+        warnings.push(`${emp.fullName} (expires in ${diffDays}d on ${emp.permitExpiry})`);
+      }
     });
 
-    if (list.length === 0) {
-      tbody.innerHTML =
-        '<tr><td colspan="9" class="px-4 py-8 text-center text-sm text-slate-500">' +
-        'No employees match the current filter.' +
-        '</td></tr>';
+    if (warnings.length === 0) {
+      banner.classList.add('hidden');
+      banner.textContent = '';
+    } else {
+      banner.classList.remove('hidden');
+      banner.innerHTML = `<div class="max-w-7xl mx-auto font-semibold">⚠️ Work Permit / Visa Compliance Alert: <span class="font-normal">${escapeHtml(warnings.join(' • '))}</span></div>`;
+    }
+  }
+
+  function populateRegisterEmployeeDropdowns() {
+    const store = getActiveStore();
+    const activeEmps = [...store.employees]
+      .filter(e => e.status === 'ACTIVE')
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+    const optionsHtml = ['<option value="">-- Select Employee --</option>']
+      .concat(activeEmps.map(e => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.fullName)} (${escapeHtml(e.dept)})</option>`))
+      .join('');
+
+    ['breakageEmpSelect', 'uniformEmpSelect', 'loanEmpSelect', 'leaveEmpSelect'].forEach(selectId => {
+      const el = document.getElementById(selectId);
+      if (el) {
+        const prev = el.value;
+        el.innerHTML = optionsHtml;
+        if (prev && activeEmps.some(e => e.id === prev)) {
+          el.value = prev;
+        }
+      }
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+   * 7. Staff & Rates Vault Rendering & Modal Handlers
+   * -------------------------------------------------------------------------- */
+  function renderStaffTable() {
+    const tbody = document.getElementById('employeeTableBody');
+    if (!tbody) return;
+    const store = getActiveStore();
+    const query = (document.getElementById('staffSearchInput')?.value || '').toLowerCase().trim();
+    const statusFilter = document.getElementById('staffStatusFilter')?.value || 'ACTIVE';
+
+    const filtered = store.employees
+      .filter(emp => {
+        if (statusFilter !== 'ALL' && emp.status !== statusFilter) return false;
+        if (!query) return true;
+        return (
+          emp.fullName.toLowerCase().includes(query) ||
+          emp.pilotNumber.toLowerCase().includes(query) ||
+          emp.idNumber.toLowerCase().includes(query) ||
+          emp.dept.toLowerCase().includes(query) ||
+          emp.role.toLowerCase().includes(query)
+        );
+      })
+      .sort((a, b) => {
+        const pa = parseInt(a.pilotNumber, 10);
+        const pb = parseInt(b.pilotNumber, 10);
+        if (!isNaN(pa) && !isNaN(pb) && pa !== pb) return pa - pb;
+        return a.fullName.localeCompare(b.fullName);
+      });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">No employees match the current filter. Click <strong>+ Add Employee</strong> or <strong>Bulk Paste Staff</strong>.</td></tr>`;
       return;
     }
 
-    var rowsHtml = '';
-    for (var i = 0; i < list.length; i++) {
-      var emp = list[i];
-      var rateSuffix = emp.payType === 'MONTHLY_SALARY' ? '/mo' : (emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/hr');
-      var aliasHtml = emp.pdfAlias
-        ? '<div class="text-xs text-slate-500">POS Alias: ' + escapeHtml(emp.pdfAlias) + '</div>'
-        : '';
-      var notesHtml = emp.notes
-        ? '<div class="text-xs text-amber-700 mt-0.5">' + escapeHtml(emp.notes) + '</div>'
-        : '';
-      var permitHtml = emp.permitExpiry
-        ? '<div class="text-xs text-rose-700">Exp: ' + escapeHtml(emp.permitExpiry) + '</div>'
-        : '';
-      var statusBadge = emp.status === 'INACTIVE'
-        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">Inactive</span>'
-        : '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Active</span>';
+    tbody.innerHTML = filtered.map(emp => {
+      const idInfo = extractDobAndAgeFromSaId(emp.idNumber, todayISO());
+      const ageBadge = idInfo.valid ? `<span class="ml-1 text-[11px] text-slate-500">(${idInfo.age}y)</span>` : '';
+      const payLabel = emp.payType === 'MONTHLY_SALARIED'
+        ? 'Monthly Salary'
+        : emp.payType === 'WEEKLY_FIXED'
+          ? 'Weekly Fixed'
+          : 'Weekly Hourly';
+      const rateSuffix = emp.payType === 'MONTHLY_SALARIED' ? '/mo' : (emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/hr');
+      const statusBadge = emp.status === 'ACTIVE'
+        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">ACTIVE</span>'
+        : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">RESIGNED${emp.endDate ? ' (' + escapeHtml(emp.endDate) + ')' : ''}</span>`;
 
-      rowsHtml +=
-        '<tr class="border-b border-slate-100 hover:bg-slate-50 transition">' +
-          '<td class="px-3 py-2.5 text-xs font-mono text-slate-700">' + (emp.pilotNumber ? '#' + escapeHtml(emp.pilotNumber) : '<span class="text-slate-400">—</span>') + '</td>' +
-          '<td class="px-3 py-2.5">' +
-            '<div class="font-semibold text-slate-900 text-sm">' + escapeHtml(emp.fullName) + '</div>' +
-            aliasHtml +
-            notesHtml +
-          '</td>' +
-          '<td class="px-3 py-2.5 text-xs font-mono text-slate-700">' +
-            '<div>' + escapeHtml(emp.idNumber) + '</div>' +
-            permitHtml +
-          '</td>' +
-          '<td class="px-3 py-2.5 text-xs text-slate-600">' + escapeHtml(emp.startDate || '—') + '</td>' +
-          '<td class="px-3 py-2.5">' +
-            '<div class="text-xs font-medium text-slate-800">' + escapeHtml(emp.jobTitle) + '</div>' +
-            '<div class="mt-0.5">' + formatDeptBadge(emp.dept) + '</div>' +
-          '</td>' +
-          '<td class="px-3 py-2.5 text-xs text-slate-700">' +
-            '<div class="font-semibold text-slate-900">' + formatCurrency(emp.rate) + '<span class="text-slate-500 font-normal">' + rateSuffix + '</span></div>' +
-            '<div class="text-slate-500">' + formatPayTypeLabel(emp.payType) + '</div>' +
-          '</td>' +
-          '<td class="px-3 py-2.5 text-xs text-slate-700">' +
-            '<div>Meal: ' + formatCurrency(emp.monthlyMeal || 0) + '</div>' +
-            '<div>Taxi: ' + (emp.taxiEligible ? '<span class="text-emerald-700 font-medium">Yes</span>' : '<span class="text-slate-400">No</span>') + '</div>' +
-          '</td>' +
-          '<td class="px-3 py-2.5">' + statusBadge + '</td>' +
-          '<td class="px-3 py-2.5 text-right whitespace-nowrap">' +
-            '<button type="button" data-edit-emp="' + escapeHtml(emp.id) + '" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold mr-1">Edit</button>' +
-            '<button type="button" data-del-emp="' + escapeHtml(emp.id) + '" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">Delete</button>' +
-          '</td>' +
-        '</tr>';
-    }
+      return `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2 font-mono text-xs text-slate-600">${escapeHtml(emp.pilotNumber || '-')}</td>
+          <td class="px-3 py-2 font-semibold text-slate-900">${escapeHtml(emp.fullName)}</td>
+          <td class="px-3 py-2 font-mono text-xs text-slate-700">${escapeHtml(emp.idNumber)}${ageBadge}</td>
+          <td class="px-3 py-2 text-xs">
+            <span class="font-semibold text-slate-800">${escapeHtml(emp.dept)}</span>
+            ${emp.role ? `<span class="text-slate-500"> &bull; ${escapeHtml(emp.role)}</span>` : ''}
+          </td>
+          <td class="px-3 py-2 text-xs text-slate-700">${payLabel}</td>
+          <td class="px-3 py-2 text-right font-semibold text-slate-900">${formatZar(emp.rate)}<span class="text-xs font-normal text-slate-500">${rateSuffix}</span></td>
+          <td class="px-3 py-2 text-center text-xs">
+            ${emp.taxiEligible ? '<span class="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 rounded font-medium">Taxi</span>' : ''}
+            ${emp.uifExempt ? '<span class="px-1.5 py-0.5 bg-amber-50 text-amber-700 rounded font-medium">UIF Exempt</span>' : '<span class="text-slate-400">UIF</span>'}
+          </td>
+          <td class="px-3 py-2 text-center">${statusBadge}</td>
+          <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
+            <button type="button" data-edit-emp="${escapeHtml(emp.id)}" class="px-2 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Edit</button>
+            <button type="button" data-del-emp="${escapeHtml(emp.id)}" class="px-2 py-1 text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 rounded">Del</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
 
-    tbody.innerHTML = rowsHtml;
-
-    var editBtns = tbody.querySelectorAll('[data-edit-emp]');
-    for (var eIdx = 0; eIdx < editBtns.length; eIdx++) {
-      editBtns[eIdx].addEventListener('click', function () {
-        openEmployeeModal(this.getAttribute('data-edit-emp'));
-      });
-    }
-
-    var delBtns = tbody.querySelectorAll('[data-del-emp]');
-    for (var dIdx = 0; dIdx < delBtns.length; dIdx++) {
-      delBtns[dIdx].addEventListener('click', function () {
-        var empId = this.getAttribute('data-del-emp');
-        var target = store.employees.find(function (x) { return x.id === empId; });
-        if (!target) return;
-        if (!window.confirm('Remove ' + target.fullName + ' from the Staff & Rates Vault?')) return;
-        store.employees = store.employees.filter(function (x) { return x.id !== empId; });
-        saveState();
-        refreshAllCoreUI();
-        toast('Removed ' + target.fullName + '.', 'warn');
-      });
-    }
-  }
-
-  function refreshEmployeeSelects() {
-    var store = getActiveStore();
-    if (!store) return;
-
-    var activeEmployees = store.employees.slice().sort(function (a, b) {
-      return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+    tbody.querySelectorAll('[data-edit-emp]').forEach(btn => {
+      btn.addEventListener('click', () => openEmployeeModal(btn.getAttribute('data-edit-emp')));
     });
-
-    var selectIds = [
-      'breakageEmpSelect',
-      'uniformEmpSelect',
-      'loanEmpSelect',
-      'leaveEmpSelect',
-      'payslipEmpSelect',
-      'manualShiftEmpSelect'
-    ];
-
-    var optionsHtml = '<option value="">-- Select Employee --</option>';
-    for (var i = 0; i < activeEmployees.length; i++) {
-      var emp = activeEmployees[i];
-      var tag = emp.status === 'INACTIVE' ? ' [Inactive]' : '';
-      optionsHtml += '<option value="' + escapeHtml(emp.id) + '">' + escapeHtml(emp.fullName + ' (' + emp.dept + ')' + tag) + '</option>';
-    }
-
-    for (var s = 0; s < selectIds.length; s++) {
-      var el = document.getElementById(selectIds[s]);
-      if (!el) continue;
-      var prev = el.value;
-      el.innerHTML = optionsHtml;
-      if (prev) el.value = prev;
-    }
-
-    var taggedSelects = document.querySelectorAll('select[data-employee-select]');
-    for (var t = 0; t < taggedSelects.length; t++) {
-      var sel = taggedSelects[t];
-      var prevVal = sel.value;
-      sel.innerHTML = optionsHtml;
-      if (prevVal) sel.value = prevVal;
-    }
+    tbody.querySelectorAll('[data-del-emp]').forEach(btn => {
+      btn.addEventListener('click', () => deleteEmployee(btn.getAttribute('data-del-emp')));
+    });
   }
 
   function openEmployeeModal(empId) {
-    var modal = document.getElementById('employeeModal');
-    var store = getActiveStore();
-    if (!modal || !store) return;
+    const modal = document.getElementById('employeeModal');
+    const form = document.getElementById('employeeForm');
+    if (!modal || !form) return;
+    form.reset();
 
-    var titleEl = document.getElementById('employeeModalTitle');
-    var emp = empId ? store.employees.find(function (x) { return x.id === empId; }) : null;
-
-    if (titleEl) {
-      titleEl.textContent = emp ? 'Edit Employee — ' + emp.fullName : 'Add New Employee';
-    }
+    const store = getActiveStore();
+    const emp = empId ? store.employees.find(e => e.id === empId) : null;
+    document.getElementById('empModalTitle').textContent = emp ? `Edit Employee: ${emp.fullName}` : 'Add New Employee';
 
     document.getElementById('empInternalId').value = emp ? emp.id : '';
-    document.getElementById('empPilotNumber').value = emp ? (emp.pilotNumber || '') : '';
-    document.getElementById('empFullName').value = emp ? (emp.fullName || '') : '';
-    document.getElementById('empPdfAlias').value = emp ? (emp.pdfAlias || '') : '';
-    document.getElementById('empIdNumber').value = emp ? (emp.idNumber || '') : '';
-    document.getElementById('empPermitExpiry').value = emp ? (emp.permitExpiry || '') : '';
-    document.getElementById('empStartDate').value = emp ? (emp.startDate || '') : '';
-    document.getElementById('empJobTitle').value = emp ? (emp.jobTitle || '') : '';
-    document.getElementById('empDept').value = emp ? (emp.dept || 'FOH') : 'FOH';
-    document.getElementById('empPayType').value = emp ? (emp.payType || 'HOURLY') : 'HOURLY';
-    document.getElementById('empRate').value = emp ? (emp.rate !== undefined ? emp.rate : 30.23) : 30.23;
-    document.getElementById('empMonthlyMeal').value = emp ? (emp.monthlyMeal || 0) : 0;
-    document.getElementById('empTaxiEligible').checked = emp ? !!emp.taxiEligible : true;
-    document.getElementById('empStatus').value = emp ? (emp.status || 'ACTIVE') : 'ACTIVE';
-    document.getElementById('empNotes').value = emp ? (emp.notes || '') : '';
+    document.getElementById('empPilotNumber').value = emp ? emp.pilotNumber : '';
+    document.getElementById('empFullName').value = emp ? emp.fullName : '';
+    document.getElementById('empIdNumber').value = emp ? emp.idNumber : '';
+    document.getElementById('empTaxNumber').value = emp ? emp.taxNumber : '';
+    document.getElementById('empStatus').value = emp ? emp.status : 'ACTIVE';
+    document.getElementById('empDept').value = emp ? emp.dept : 'FOH';
+    document.getElementById('empRole').value = emp ? emp.role : '';
+    document.getElementById('empPayType').value = emp ? emp.payType : 'WEEKLY_HOURLY';
+    document.getElementById('empRate').value = emp ? emp.rate : '';
+    document.getElementById('empMealAllowance').value = emp ? emp.dailyMealAllowance : 0;
+    document.getElementById('empPermitExpiry').value = emp ? emp.permitExpiry : '';
+    document.getElementById('empStartDate').value = emp ? emp.startDate : '';
+    document.getElementById('empEndDate').value = emp ? emp.endDate : '';
+    document.getElementById('empUifReason').value = emp ? emp.uifNonContribReason : '';
+    document.getElementById('empBankName').value = emp ? emp.bankName : '';
+    document.getElementById('empBankAccount').value = emp ? emp.bankAccount : '';
+    document.getElementById('empBranchCode').value = emp ? emp.branchCode : '';
+    document.getElementById('empTaxiEligible').checked = emp ? emp.taxiEligible : false;
+    document.getElementById('empUifExempt').checked = emp ? emp.uifExempt : false;
 
     modal.classList.remove('hidden');
   }
 
   function closeEmployeeModal() {
-    var modal = document.getElementById('employeeModal');
-    if (modal) modal.classList.add('hidden');
+    document.getElementById('employeeModal')?.classList.add('hidden');
   }
 
-  function handleEmployeeFormSubmit(e) {
-    if (e && e.preventDefault) e.preventDefault();
-    var store = getActiveStore();
-    if (!store) return;
+  function handleSaveEmployeeForm(e) {
+    e.preventDefault();
+    const store = getActiveStore();
+    const existingId = document.getElementById('empInternalId').value.trim();
 
-    var internalId = String(document.getElementById('empInternalId').value || '').trim();
-    var fullName = String(document.getElementById('empFullName').value || '').trim();
-    var idNumber = String(document.getElementById('empIdNumber').value || '').trim();
+    const payload = normalizeEmployee({
+      id: existingId || generateId('emp'),
+      pilotNumber: document.getElementById('empPilotNumber').value,
+      fullName: document.getElementById('empFullName').value,
+      idNumber: document.getElementById('empIdNumber').value,
+      taxNumber: document.getElementById('empTaxNumber').value,
+      status: document.getElementById('empStatus').value,
+      dept: document.getElementById('empDept').value,
+      role: document.getElementById('empRole').value,
+      payType: document.getElementById('empPayType').value,
+      rate: parseFloat(document.getElementById('empRate').value) || 0,
+      dailyMealAllowance: parseFloat(document.getElementById('empMealAllowance').value) || 0,
+      permitExpiry: document.getElementById('empPermitExpiry').value,
+      startDate: document.getElementById('empStartDate').value,
+      endDate: document.getElementById('empEndDate').value,
+      uifNonContribReason: document.getElementById('empUifReason').value,
+      bankName: document.getElementById('empBankName').value,
+      bankAccount: document.getElementById('empBankAccount').value,
+      branchCode: document.getElementById('empBranchCode').value,
+      taxiEligible: document.getElementById('empTaxiEligible').checked,
+      uifExempt: document.getElementById('empUifExempt').checked
+    });
 
-    if (!fullName || !idNumber) {
-      toast('Full Name and SA ID / Passport Number are required.', 'error');
+    if (!payload.fullName) {
+      showToast('Full legal name is required.', 'error');
       return;
     }
 
-    var record = {
-      id: internalId || ('emp_' + Date.now()),
-      pilotNumber: String(document.getElementById('empPilotNumber').value || '').trim(),
-      fullName: fullName,
-      pdfAlias: String(document.getElementById('empPdfAlias').value || '').trim(),
-      idNumber: idNumber,
-      permitExpiry: String(document.getElementById('empPermitExpiry').value || '').trim(),
-      startDate: String(document.getElementById('empStartDate').value || '').trim(),
-      jobTitle: String(document.getElementById('empJobTitle').value || '').trim(),
-      dept: String(document.getElementById('empDept').value || 'FOH'),
-      payType: String(document.getElementById('empPayType').value || 'HOURLY'),
-      rate: parseFloat(document.getElementById('empRate').value) || 0,
-      monthlyMeal: parseFloat(document.getElementById('empMonthlyMeal').value) || 0,
-      taxiEligible: !!document.getElementById('empTaxiEligible').checked,
-      status: String(document.getElementById('empStatus').value || 'ACTIVE'),
-      notes: String(document.getElementById('empNotes').value || '').trim()
-    };
-
-    var existingIdx = store.employees.findIndex(function (x) { return x.id === record.id; });
-    if (existingIdx !== -1) {
-      store.employees[existingIdx] = record;
-      toast('Updated ' + record.fullName + '.', 'info');
+    const idx = store.employees.findIndex(item => item.id === payload.id);
+    if (idx >= 0) {
+      store.employees[idx] = payload;
+      showToast(`Updated ${payload.fullName}.`, 'success');
     } else {
-      store.employees.push(record);
-      toast('Added ' + record.fullName + ' to Staff & Rates Vault.', 'info');
+      store.employees.push(payload);
+      showToast(`Added ${payload.fullName}.`, 'success');
     }
 
     saveState();
     closeEmployeeModal();
-    refreshAllCoreUI();
   }
 
-  function downloadFullBackup() {
-    var jsonStr = JSON.stringify(HRPApp.state, null, 2);
-    var blob = new Blob([jsonStr], { type: 'application/json' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
+  function deleteEmployee(empId) {
+    const store = getActiveStore();
+    const emp = store.employees.find(e => e.id === empId);
+    if (!emp) return;
+    if (!confirm(`Remove ${emp.fullName} from the staff vault? (Tip: Mark as RESIGNED with an End Date instead if they need to appear in uFiling exports.)`)) {
+      return;
+    }
+    store.employees = store.employees.filter(e => e.id !== empId);
+    saveState();
+    showToast(`Deleted ${emp.fullName}.`, 'info');
+  }
+
+  function processBulkStaffPaste() {
+    const raw = (document.getElementById('bulkStaffTextarea')?.value || '').trim();
+    if (!raw) {
+      showToast('Paste JSON array or CSV lines first.', 'warning');
+      return;
+    }
+    const store = getActiveStore();
+    let importedCount = 0;
+
+    if (raw.startsWith('[')) {
+      try {
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) throw new Error('Expected JSON array');
+        arr.forEach(item => {
+          const norm = normalizeEmployee(item);
+          if (!norm.fullName) return;
+          const existingIdx = store.employees.findIndex(e => (norm.idNumber && e.idNumber === norm.idNumber) || e.fullName.toLowerCase() === norm.fullName.toLowerCase());
+          if (existingIdx >= 0) {
+            norm.id = store.employees[existingIdx].id;
+            store.employees[existingIdx] = norm;
+          } else {
+            store.employees.push(norm);
+          }
+          importedCount++;
+        });
+      } catch (err) {
+        showToast('Invalid JSON array format: ' + err.message, 'error');
+        return;
+      }
+    } else {
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      lines.forEach(line => {
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length < 2) return;
+        const norm = normalizeEmployee({
+          pilotNumber: parts[0],
+          fullName: parts[1],
+          idNumber: parts[2] || '',
+          dept: parts[3] || 'FOH',
+          role: parts[4] || '',
+          payType: parts[5] || 'WEEKLY_HOURLY',
+          rate: parseFloat(parts[6]) || 0,
+          taxiEligible: String(parts[7] || '').toLowerCase() === 'true',
+          status: parts[8] || 'ACTIVE'
+        });
+        if (!norm.fullName) return;
+        const existingIdx = store.employees.findIndex(e => (norm.idNumber && e.idNumber === norm.idNumber) || e.fullName.toLowerCase() === norm.fullName.toLowerCase());
+        if (existingIdx >= 0) {
+          norm.id = store.employees[existingIdx].id;
+          store.employees[existingIdx] = norm;
+        } else {
+          store.employees.push(norm);
+        }
+        importedCount++;
+      });
+    }
+
+    saveState();
+    document.getElementById('bulkStaffModal')?.classList.add('hidden');
+    showToast(`Imported/updated ${importedCount} staff records.`, 'success');
+  }
+
+  /* --------------------------------------------------------------------------
+   * 8. Tab Navigation, JSON Backup/Restore & Header Controls
+   * -------------------------------------------------------------------------- */
+  function switchTab(tabId) {
+    document.querySelectorAll('.tab-panel').forEach(panel => {
+      panel.classList.toggle('hidden', panel.id !== tabId);
+    });
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      const active = btn.getAttribute('data-tab') === tabId;
+      btn.classList.toggle('bg-slate-900', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('text-slate-600', !active);
+      btn.classList.toggle('hover:bg-slate-100', !active);
+    });
+  }
+
+  function exportJsonBackup() {
+    const blob = new Blob([JSON.stringify(AppState, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
     a.href = url;
-    a.download = 'Sabino_HR_Payroll_Backup_' + formatISODate(new Date()) + '.json';
+    a.download = `hospitality-payroll-backup-${todayISO()}.json`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
     URL.revokeObjectURL(url);
-    toast('Full JSON backup downloaded.', 'info');
+    showToast('JSON backup downloaded.', 'success');
   }
 
-  function handleRestoreFile(file) {
+  function handleRestoreJsonFile(e) {
+    const file = e.target.files && e.target.files[0];
     if (!file) return;
-    var reader = new FileReader();
+    const reader = new FileReader();
     reader.onload = function (evt) {
       try {
-        var parsed = JSON.parse(String(evt.target.result || ''));
-        if (!parsed || !parsed.stores) {
-          throw new Error('Invalid backup structure.');
-        }
-        HRPApp.state = parsed;
-        saveState(HRPApp.state);
+        const parsed = JSON.parse(evt.target.result);
+        if (!parsed || !parsed.stores) throw new Error('Invalid payroll backup structure');
+        AppState = {
+          activeStore: (parsed.activeStore && STORES[parsed.activeStore]) ? parsed.activeStore : 'SAB',
+          activeWeekStart: getMondayOfWeek(parsed.activeWeekStart || todayISO()),
+          activeImportDate: parsed.activeImportDate || todayISO(),
+          activePayrollMonth: parsed.activePayrollMonth || todayISO().slice(0, 7),
+          stores: {
+            SAB: migrateStoreObject(parsed.stores.SAB, 'SAB'),
+            TDK: migrateStoreObject(parsed.stores.TDK, 'TDK'),
+            '1702': migrateStoreObject(parsed.stores['1702'], '1702')
+          }
+        };
+        saveState();
         syncHeaderInputsFromState();
-        refreshAllCoreUI();
-        toast('Backup restored successfully.', 'info');
+        showToast('Backup restored successfully.', 'success');
       } catch (err) {
-        toast('Could not restore backup JSON: ' + err.message, 'error');
+        showToast('Restore failed: ' + err.message, 'error');
+      } finally {
+        e.target.value = '';
       }
     };
     reader.readAsText(file);
   }
 
   function syncHeaderInputsFromState() {
-    var st = HRPApp.state;
-    var storeSel = document.getElementById('storeSelector');
-    if (storeSel) storeSel.value = st.activeStoreId;
+    const storeSel = document.getElementById('storeSelector');
+    if (storeSel) storeSel.value = AppState.activeStore;
 
-    var weekInp = document.getElementById('activeWeekStart');
-    if (weekInp) weekInp.value = st.activeWeekStart;
+    const weekInput = document.getElementById('activeWeekStart');
+    if (weekInput) weekInput.value = AppState.activeWeekStart;
 
-    var monthInp = document.getElementById('activeMonthInput');
-    if (monthInp) monthInp.value = st.activeMonth;
+    const importDateInput = document.getElementById('importShiftDate');
+    if (importDateInput && !importDateInput.value) {
+      importDateInput.value = AppState.activeImportDate || todayISO();
+    }
 
-    var shiftDateInp = document.getElementById('importShiftDate');
-    if (shiftDateInp) shiftDateInp.value = st.importShiftDate || st.activeWeekStart;
+    const monthInput = document.getElementById('payrollMonthInput');
+    if (monthInput && !monthInput.value) {
+      monthInput.value = AppState.activePayrollMonth || todayISO().slice(0, 7);
+    }
+
+    renderWeekLockChips();
+    renderPermitComplianceBanner();
+    populateRegisterEmployeeDropdowns();
+    renderStaffTable();
   }
 
-  function refreshAllCoreUI() {
-    updateCycleLabels();
-    renderLockedDaysStrip();
-    renderEmployeeTable();
-    refreshEmployeeSelects();
-    evaluateComplianceAlerts();
-    emit('state:refreshed', HRPApp.state);
-  }
+  function initStoreDataBindings() {
+    // Tab navigation
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+    });
 
-  function bindCoreListeners() {
-    var storeSel = document.getElementById('storeSelector');
+    // Store selector
+    const storeSel = document.getElementById('storeSelector');
     if (storeSel) {
-      storeSel.addEventListener('change', function () {
-        HRPApp.state.activeStoreId = this.value;
-        saveState();
-        refreshAllCoreUI();
-      });
-    }
-
-    var weekInp = document.getElementById('activeWeekStart');
-    if (weekInp) {
-      weekInp.addEventListener('change', function () {
-        HRPApp.state.activeWeekStart = getMondayOfDate(this.value);
-        this.value = HRPApp.state.activeWeekStart;
-        saveState();
-        refreshAllCoreUI();
-      });
-    }
-
-    var monthInp = document.getElementById('activeMonthInput');
-    if (monthInp) {
-      monthInp.addEventListener('change', function () {
-        HRPApp.state.activeMonth = this.value;
-        saveState();
-        refreshAllCoreUI();
-      });
-    }
-
-    var shiftDateInp = document.getElementById('importShiftDate');
-    if (shiftDateInp) {
-      shiftDateInp.addEventListener('change', function () {
-        HRPApp.state.importShiftDate = this.value;
+      storeSel.addEventListener('change', () => {
+        AppState.activeStore = storeSel.value;
         saveState();
       });
     }
 
-    var searchInp = document.getElementById('empSearchInput');
-    if (searchInp) {
-      searchInp.addEventListener('input', renderEmployeeTable);
-    }
-
-    var statusFilter = document.getElementById('empStatusFilter');
-    if (statusFilter) {
-      statusFilter.addEventListener('change', renderEmployeeTable);
-    }
-
-    var btnAdd = document.getElementById('btnAddEmployee');
-    if (btnAdd) {
-      btnAdd.addEventListener('click', function () {
-        openEmployeeModal(null);
-      });
-    }
-
-    var btnLoadRoster = document.getElementById('btnLoadSpurSample');
-    if (btnLoadRoster) {
-      btnLoadRoster.textContent = 'Reload Sabino Wages Roster (40)';
-      btnLoadRoster.addEventListener('click', function () {
-        var store = getActiveStore();
-        if (!store) return;
-        if (!window.confirm('Replace current employee list with the 40 employees from the Sabino Canyon Spur wages sheet?')) return;
-        store.employees = buildSpurWagesRoster();
+    // Active week controls
+    const weekInput = document.getElementById('activeWeekStart');
+    if (weekInput) {
+      weekInput.addEventListener('change', () => {
+        if (!weekInput.value) return;
+        AppState.activeWeekStart = getMondayOfWeek(weekInput.value);
+        weekInput.value = AppState.activeWeekStart;
         saveState();
-        refreshAllCoreUI();
-        toast('Loaded all 40 Sabino Canyon Spur employees.', 'info');
       });
     }
 
-    var btnCloseModal = document.getElementById('btnCloseEmployeeModal');
-    if (btnCloseModal) btnCloseModal.addEventListener('click', closeEmployeeModal);
+    document.getElementById('btnPrevWeek')?.addEventListener('click', () => {
+      AppState.activeWeekStart = addDaysISO(AppState.activeWeekStart, -7);
+      saveState();
+    });
 
-    var btnCancelModal = document.getElementById('btnCancelEmployeeModal');
-    if (btnCancelModal) btnCancelModal.addEventListener('click', closeEmployeeModal);
+    document.getElementById('btnNextWeek')?.addEventListener('click', () => {
+      AppState.activeWeekStart = addDaysISO(AppState.activeWeekStart, 7);
+      saveState();
+    });
 
-    var empForm = document.getElementById('employeeForm');
-    if (empForm) empForm.addEventListener('submit', handleEmployeeFormSubmit);
+    document.getElementById('btnCurrentWeek')?.addEventListener('click', () => {
+      AppState.activeWeekStart = getMondayOfWeek(todayISO());
+      saveState();
+    });
 
-    var btnBackup = document.getElementById('btnBackupJson');
-    if (btnBackup) btnBackup.addEventListener('click', downloadFullBackup);
+    // JSON Backup & Restore
+    document.getElementById('btnBackupJson')?.addEventListener('click', exportJsonBackup);
+    document.getElementById('btnRestoreJson')?.addEventListener('click', () => {
+      document.getElementById('restoreJsonInput')?.click();
+    });
+    document.getElementById('restoreJsonInput')?.addEventListener('change', handleRestoreJsonFile);
 
-    var restoreInput = document.getElementById('restoreJsonInput');
-    if (restoreInput) {
-      restoreInput.addEventListener('change', function () {
-        if (this.files && this.files[0]) {
-          handleRestoreFile(this.files[0]);
-          this.value = '';
-        }
-      });
-    }
+    // Staff Vault search, filters & modal
+    document.getElementById('staffSearchInput')?.addEventListener('input', renderStaffTable);
+    document.getElementById('staffStatusFilter')?.addEventListener('change', renderStaffTable);
+    document.getElementById('btnAddEmployee')?.addEventListener('click', () => openEmployeeModal(null));
+    document.getElementById('btnCloseEmployeeModal')?.addEventListener('click', closeEmployeeModal);
+    document.getElementById('btnCancelEmployeeModal')?.addEventListener('click', closeEmployeeModal);
+    document.getElementById('employeeForm')?.addEventListener('submit', handleSaveEmployeeForm);
+
+    document.getElementById('btnBulkImportStaff')?.addEventListener('click', () => {
+      document.getElementById('bulkStaffModal')?.classList.remove('hidden');
+    });
+    document.getElementById('btnCloseBulkStaffModal')?.addEventListener('click', () => {
+      document.getElementById('bulkStaffModal')?.classList.add('hidden');
+    });
+    document.getElementById('btnProcessBulkStaff')?.addEventListener('click', processBulkStaffPaste);
+
+    // Listen for global state refreshes
+    window.addEventListener('stateChanged', syncHeaderInputsFromState);
+    window.addEventListener('dayLocked', renderWeekLockChips);
+
+    syncHeaderInputsFromState();
   }
 
-  var HRPApp = {
-    STORAGE_KEY: STORAGE_KEY,
-    DEFAULT_SA_PUBLIC_HOLIDAYS: DEFAULT_SA_PUBLIC_HOLIDAYS,
-    state: null,
-    buildSpurWagesRoster: buildSpurWagesRoster,
-    loadState: loadState,
-    saveState: saveState,
-    getActiveStore: getActiveStore,
-    on: on,
-    emit: emit,
-    toast: toast,
-    parseISODate: parseISODate,
-    formatISODate: formatISODate,
-    addDaysISO: addDaysISO,
-    getMondayOfDate: getMondayOfDate,
-    formatShortDisplayDate: formatShortDisplayDate,
-    getWeekDates: getWeekDates,
-    getLastFridayOfMonth: getLastFridayOfMonth,
-    formatCurrency: formatCurrency,
-    escapeHtml: escapeHtml,
-    matchEmployee: matchEmployee,
-    evaluateComplianceAlerts: evaluateComplianceAlerts,
-    renderEmployeeTable: renderEmployeeTable,
-    refreshEmployeeSelects: refreshEmployeeSelects,
-    openEmployeeModal: openEmployeeModal,
-    closeEmployeeModal: closeEmployeeModal,
-    renderLockedDaysStrip: renderLockedDaysStrip,
-    updateCycleLabels: updateCycleLabels,
-    downloadFullBackup: downloadFullBackup,
-    refreshAllCoreUI: refreshAllCoreUI
+  /* --------------------------------------------------------------------------
+   * 9. Public API Export (Window-Level & Namespace)
+   * -------------------------------------------------------------------------- */
+  const PayrollStore = {
+    STORES,
+    getState: () => AppState,
+    getActiveStore,
+    getActiveStoreMeta: () => STORES[AppState.activeStore] || STORES.SAB,
+    saveState,
+    todayISO,
+    parseLocalDate,
+    formatLocalISO,
+    addDaysISO,
+    getMondayOfWeek,
+    getSundayOfWeek,
+    getWeekDates,
+    getLastFridayOfMonth,
+    getWeeksForMonth,
+    extractDobAndAgeFromSaId,
+    calcMonthlyPaye2027,
+    calcUif,
+    formatZar,
+    escapeHtml,
+    generateId,
+    normalizePayType,
+    normalizeDept,
+    getPnlDeptGroup,
+    normalizeEmployee,
+    emitStateChanged,
+    emitDayLocked,
+    emitImportDateSelected,
+    showToast,
+    switchTab
   };
 
-  window.HRPApp = HRPApp;
-  HRPApp.state = loadState();
+  global.PayrollStore = PayrollStore;
+  global.getActiveStore = getActiveStore;
+  global.saveState = saveState;
+  global.todayISO = todayISO;
+  global.getMondayOfWeek = getMondayOfWeek;
+  global.getSundayOfWeek = getSundayOfWeek;
+  global.getWeekDates = getWeekDates;
+  global.getLastFridayOfMonth = getLastFridayOfMonth;
+  global.getWeeksForMonth = getWeeksForMonth;
+  global.extractDobAndAgeFromSaId = extractDobAndAgeFromSaId;
+  global.calcMonthlyPaye2027 = calcMonthlyPaye2027;
+  global.calcUif = calcUif;
+  global.formatZar = formatZar;
+  global.escapeHtml = escapeHtml;
+  global.generateId = generateId;
+  global.getPnlDeptGroup = getPnlDeptGroup;
+  global.showToast = showToast;
 
-  document.addEventListener('DOMContentLoaded', function () {
-    syncHeaderInputsFromState();
-    bindCoreListeners();
-    refreshAllCoreUI();
-  });
-})();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initStoreDataBindings);
+  } else {
+    initStoreDataBindings();
+  }
+})(window);
