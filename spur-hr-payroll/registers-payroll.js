@@ -1,43 +1,68 @@
 /* ============================================================================
-   FILE 5 OF 6: registers-payroll.js
-   BCEA 25%-Capped Breakage & Shortage Register, Uniform Register,
-   Upfront Advances & Loans Ledger, Leave Tracker, Weekly Wages Engine,
-   & Monthly Salaries (2026/27 SARS PAYE + UIF + SDL) Engine
+   FILE 5 OF 6 (UPDATED): registers-payroll.js
+   BCEA 25%-Capped Breakage & Shortage Register, Period-Aware Uniform & Loan
+   Installment Schedules, Leave Tracker, Weekly Wages Engine, & Monthly Salaries
+   (SARS 2026/27 PAYE + Age Rebates + UIF + SDL) Engine
    ============================================================================ */
 (function () {
   'use strict';
 
   var UIF_MONTHLY_CEILING = 17712.00;
   var UIF_WEEKLY_CEILING = Number(((UIF_MONTHLY_CEILING * 12) / 52).toFixed(2)); // R4,087.38
-  var SARS_PRIMARY_REBATE_2026 = 17235.00; // Under 65 annual rebate
+
+  // SARS 2026/2027 Tax Year (1 March 2026 – 28 February 2027)
+  var SARS_PRIMARY_REBATE_2027 = 17820.00;   // Under 65 (Tax-free threshold: R99,000/yr = R8,250/mo)
+  var SARS_SECONDARY_REBATE_2027 = 9765.00;  // Age 65–74
+  var SARS_TERTIARY_REBATE_2027 = 3249.00;   // Age 75+
 
   // ==========================================================================
-  // SOUTH AFRICAN 2026/2027 MONTHLY PAYE CALCULATOR
+  // SOUTH AFRICAN 2026/2027 MONTHLY PAYE CALCULATOR (WITH SA ID AGE REBATES)
   // ==========================================================================
-  function calculateMonthlyPAYE(monthlyTaxableGross) {
+  function getAgeFromSAID(idNumber, refDateStr) {
+    var clean = String(idNumber || '').trim();
+    if (!/^\d{13}$/.test(clean)) return 35;
+    var yy = parseInt(clean.slice(0, 2), 10);
+    var mm = parseInt(clean.slice(2, 4), 10) - 1;
+    var dd = parseInt(clean.slice(4, 6), 10);
+    var ref = refDateStr ? HRPApp.parseISODate(refDateStr) : new Date();
+    var refYear = ref.getUTCFullYear();
+    var fullYear = (yy <= (refYear % 100)) ? (2000 + yy) : (1900 + yy);
+    var age = refYear - fullYear;
+    if (ref.getUTCMonth() < mm || (ref.getUTCMonth() === mm && ref.getUTCDate() < dd)) {
+      age--;
+    }
+    return age;
+  }
+
+  function calculateMonthlyPAYE(monthlyTaxableGross, idNumber, payDateStr) {
     var gross = Math.max(0, Number(monthlyTaxableGross) || 0);
     if (gross <= 0) return 0;
 
     var annual = gross * 12;
     var annualTax = 0;
 
-    if (annual <= 237100) {
+    if (annual <= 245100) {
       annualTax = annual * 0.18;
-    } else if (annual <= 370500) {
-      annualTax = 42678 + (annual - 237100) * 0.26;
-    } else if (annual <= 512800) {
-      annualTax = 77362 + (annual - 370500) * 0.31;
-    } else if (annual <= 673000) {
-      annualTax = 121475 + (annual - 512800) * 0.36;
-    } else if (annual <= 857900) {
-      annualTax = 179147 + (annual - 673000) * 0.39;
-    } else if (annual <= 1817000) {
-      annualTax = 251258 + (annual - 857900) * 0.41;
+    } else if (annual <= 383100) {
+      annualTax = 44118 + (annual - 245100) * 0.26;
+    } else if (annual <= 530200) {
+      annualTax = 79998 + (annual - 383100) * 0.31;
+    } else if (annual <= 695800) {
+      annualTax = 125599 + (annual - 530200) * 0.36;
+    } else if (annual <= 887000) {
+      annualTax = 185215 + (annual - 695800) * 0.39;
+    } else if (annual <= 1878600) {
+      annualTax = 259783 + (annual - 887000) * 0.41;
     } else {
-      annualTax = 644489 + (annual - 1817000) * 0.45;
+      annualTax = 666339 + (annual - 1878600) * 0.45;
     }
 
-    var netAnnualTax = Math.max(0, annualTax - SARS_PRIMARY_REBATE_2026);
+    var age = getAgeFromSAID(idNumber, payDateStr);
+    var totalRebate = SARS_PRIMARY_REBATE_2027 +
+      (age >= 65 ? SARS_SECONDARY_REBATE_2027 : 0) +
+      (age >= 75 ? SARS_TERTIARY_REBATE_2027 : 0);
+
+    var netAnnualTax = Math.max(0, annualTax - totalRebate);
     return Number((netAnnualTax / 12).toFixed(2));
   }
 
@@ -78,29 +103,121 @@
     return store.monthlyAdjustments[key];
   }
 
-  function getUniformRemaining(uni) {
-    var total = Number(uni.totalCost) || 0;
-    var paid = Number(uni.paidAmount) || 0;
-    return Math.max(0, Number((total - paid).toFixed(2)));
+  // ==========================================================================
+  // PERIOD-AWARE UNIFORM & LOAN INSTALLMENT CALCULATORS
+  // ==========================================================================
+  function countWeeksBetween(startMonStr, targetMonStr) {
+    var d1 = HRPApp.parseISODate(startMonStr);
+    var d2 = HRPApp.parseISODate(targetMonStr);
+    if (!d1 || !d2) return 0;
+    return Math.round((d2 - d1) / (7 * 86400000));
   }
 
-  function getLoanRemaining(loan) {
-    var total = Number(loan.totalAmount) || 0;
-    var inst = Number(loan.installmentAmount) || 0;
-    var paidCount = Math.max(0, parseInt(loan.paidCount, 10) || 0);
-    var alreadyPaid = Math.min(total, paidCount * inst);
-    return Math.max(0, Number((total - alreadyPaid).toFixed(2)));
+  function countMonthsBetween(startYm, targetYm) {
+    var p1 = String(startYm || '').split('-');
+    var p2 = String(targetYm || '').split('-');
+    if (p1.length < 2 || p2.length < 2) return 0;
+    return (parseInt(p2[0], 10) - parseInt(p1[0], 10)) * 12 +
+      (parseInt(p2[1], 10) - parseInt(p1[1], 10));
   }
 
-  function getLoanInstallmentLabel(loan) {
-    var total = Number(loan.totalAmount) || 0;
-    var inst = Math.max(0.01, Number(loan.installmentAmount) || 1);
+  function getUniformDueForWeek(uni, targetWeekMon) {
+    var total = Math.max(0, Number(uni.totalCost) || 0);
+    var inst = Math.max(0, Number(uni.weeklyInstallment) || 0);
+    if (total <= 0 || inst <= 0) return { due: 0, remainingBefore: 0, remainingAfter: 0 };
+
+    var startMon = uni.weekStart || HRPApp.getMondayOfDate(uni.issueDate);
+    if (targetWeekMon < startMon) {
+      return { due: 0, remainingBefore: total, remainingAfter: total };
+    }
+
+    var weeksElapsed = Math.max(0, countWeeksBetween(startMon, targetWeekMon));
+    var manualPaid = Math.max(0, Number(uni.paidAmount) || 0);
+    var scheduledPriorPaid = Number((weeksElapsed * inst).toFixed(2));
+    var priorPaid = Math.min(total, Math.max(scheduledPriorPaid, Math.min(manualPaid, scheduledPriorPaid)));
+    var remainingBefore = Math.max(0, Number((total - priorPaid).toFixed(2)));
+    var due = Math.min(inst, remainingBefore);
+    var remainingAfter = Math.max(0, Number((remainingBefore - due).toFixed(2)));
+
+    return { due: due, remainingBefore: remainingBefore, remainingAfter: remainingAfter };
+  }
+
+  function getUniformRemainingAsOf(uni, refWeekMon) {
+    var manualPaid = Math.max(0, Number(uni.paidAmount) || 0);
+    var total = Math.max(0, Number(uni.totalCost) || 0);
+    var info = getUniformDueForWeek(uni, refWeekMon || HRPApp.state.activeWeekStart);
+    var bySchedule = info.remainingBefore;
+    var byManual = Math.max(0, Number((total - manualPaid).toFixed(2)));
+    return Math.min(bySchedule, byManual);
+  }
+
+  function getLoanDueForWeek(ln, targetWeekMon) {
+    var total = Math.max(0, Number(ln.totalAmount) || 0);
+    var inst = Math.max(0, Number(ln.installmentAmount) || 0);
+    if (total <= 0 || inst <= 0) return { due: 0, remainingBefore: 0, label: 'Settled' };
+
+    var startMon = ln.weekStart || HRPApp.getMondayOfDate(ln.loanDate);
     var totalRuns = Math.max(1, Math.ceil(total / inst));
-    var paidCount = Math.max(0, parseInt(loan.paidCount, 10) || 0);
-    var rem = getLoanRemaining(loan);
-    if (rem <= 0) return 'Settled (' + totalRuns + '/' + totalRuns + ')';
-    var nextRun = Math.min(totalRuns, paidCount + 1);
-    return nextRun + '/' + totalRuns;
+    if (targetWeekMon < startMon) {
+      return { due: 0, remainingBefore: total, label: 'Not Started' };
+    }
+
+    var weeksElapsed = Math.max(0, countWeeksBetween(startMon, targetWeekMon));
+    var priorPaid = Math.min(total, Number((weeksElapsed * inst).toFixed(2)));
+    var remainingBefore = Math.max(0, Number((total - priorPaid).toFixed(2)));
+
+    if (remainingBefore <= 0) {
+      return { due: 0, remainingBefore: 0, label: 'Settled (' + totalRuns + '/' + totalRuns + ')' };
+    }
+
+    var due = Math.min(inst, remainingBefore);
+    var runNum = Math.min(totalRuns, weeksElapsed + 1);
+    return { due: due, remainingBefore: remainingBefore, label: runNum + '/' + totalRuns };
+  }
+
+  function getLoanDueForMonth(ln, targetYm) {
+    var total = Math.max(0, Number(ln.totalAmount) || 0);
+    var inst = Math.max(0, Number(ln.installmentAmount) || 0);
+    if (total <= 0 || inst <= 0) return { due: 0, remainingBefore: 0, label: 'Settled' };
+
+    var startYm = String(ln.loanDate || '').slice(0, 7);
+    var totalRuns = Math.max(1, Math.ceil(total / inst));
+    if (targetYm < startYm) {
+      return { due: 0, remainingBefore: total, label: 'Not Started' };
+    }
+
+    var monthsElapsed = Math.max(0, countMonthsBetween(startYm, targetYm));
+    var priorPaid = Math.min(total, Number((monthsElapsed * inst).toFixed(2)));
+    var remainingBefore = Math.max(0, Number((total - priorPaid).toFixed(2)));
+
+    if (remainingBefore <= 0) {
+      return { due: 0, remainingBefore: 0, label: 'Settled (' + totalRuns + '/' + totalRuns + ')' };
+    }
+
+    var due = Math.min(inst, remainingBefore);
+    var runNum = Math.min(totalRuns, monthsElapsed + 1);
+    return { due: due, remainingBefore: remainingBefore, label: runNum + '/' + totalRuns };
+  }
+
+  function getLoanStatusAsOf(store, ln, refWeekMon, refMonthYm) {
+    var emp = store.employees.find(function (e) { return e.id === ln.empId; });
+    var total = Math.max(0, Number(ln.totalAmount) || 0);
+    var inst = Math.max(0.01, Number(ln.installmentAmount) || 1);
+    var totalRuns = Math.max(1, Math.ceil(total / inst));
+
+    var schedInfo = (emp && emp.payType === 'MONTHLY_SALARY')
+      ? getLoanDueForMonth(ln, refMonthYm || HRPApp.state.activeMonth)
+      : getLoanDueForWeek(ln, refWeekMon || HRPApp.state.activeWeekStart);
+
+    var manualPaidCount = Math.max(0, parseInt(ln.paidCount, 10) || 0);
+    var manualRem = Math.max(0, Number((total - manualPaidCount * inst).toFixed(2)));
+    var rem = Math.min(schedInfo.remainingBefore, manualRem);
+
+    var label = rem <= 0
+      ? ('Settled (' + totalRuns + '/' + totalRuns + ')')
+      : schedInfo.label;
+
+    return { remaining: rem, label: label };
   }
 
   // ==========================================================================
@@ -117,6 +234,11 @@
     hoursSheet.rows.forEach(function (hRow) {
       var emp = hRow.emp;
       if (emp.payType !== 'WEEKLY_HOURLY' && emp.payType !== 'WEEKLY_FIXED') return;
+
+      // Guard: skip fixed-rate staff whose employment startDate is after this week's Sunday
+      if (emp.payType === 'WEEKLY_FIXED' && emp.startDate && emp.startDate > sun && hRow.totalActualMins === 0) {
+        return;
+      }
 
       var adj = getWeeklyAdj(store, mon, emp.id);
       var rate = Number(emp.rate) || 0;
@@ -135,7 +257,6 @@
         phPay = Number((hRow.phDec * rate * 2.0).toFixed(2));
         baseWage = Number((normalPay + sunPay + otPay + phPay).toFixed(2));
       } else {
-        // Weekly Fixed Amount (Confirmed Point 3: flat weekly rate + leave + night shift)
         baseWage = Number(rate.toFixed(2));
         normalPay = baseWage;
       }
@@ -185,30 +306,27 @@
       var breakageCapped = rawBreakageDue > bcea25Cap;
       var breakageCarryOver = Number(Math.max(0, rawBreakageDue - breakageDed).toFixed(2));
 
-      // Uniform installments active on or before week end
+      // Period-aware Uniform installments
       var rawUniformDue = 0;
       store.uniforms.forEach(function (u) {
         if (u.empId === emp.id && u.issueDate <= sun) {
-          var rem = getUniformRemaining(u);
-          if (rem > 0) {
-            rawUniformDue += Math.min(Number(u.weeklyInstallment) || 0, rem);
-          }
+          var uSched = getUniformDueForWeek(u, mon);
+          rawUniformDue += uSched.due;
         }
       });
       rawUniformDue = Number(rawUniformDue.toFixed(2));
       var availAfterBreakage = Math.max(0, Number((preRegNet - breakageDed).toFixed(2)));
       var uniformDed = Math.min(rawUniformDue, availAfterBreakage);
 
-      // Upfront Advances / Loans active on or before week end
+      // Period-aware Upfront Advances / Loans
       var rawLoanDue = 0;
       var loanLabels = [];
       store.loans.forEach(function (ln) {
         if (ln.empId === emp.id && ln.loanDate <= sun) {
-          var rem = getLoanRemaining(ln);
-          if (rem > 0) {
-            var due = Math.min(Number(ln.installmentAmount) || 0, rem);
-            rawLoanDue += due;
-            loanLabels.push(getLoanInstallmentLabel(ln));
+          var lSched = getLoanDueForWeek(ln, mon);
+          if (lSched.due > 0) {
+            rawLoanDue += lSched.due;
+            loanLabels.push(lSched.label);
           }
         }
       });
@@ -314,7 +432,7 @@
   }
 
   // ==========================================================================
-  // MONTHLY SALARIES & PAYE ENGINE (Last Friday Payday)
+  // MONTHLY SALARIES & PAYE ENGINE (Last Friday Payday — SARS 2026/27)
   // ==========================================================================
   function computeMonthlyPayroll(monthStr) {
     var store = HRPApp.getActiveStore();
@@ -328,6 +446,9 @@
       var hRec = monthlyHoursMap[emp.id] || { totalDec: 0, ordinaryDec: 0, sunDec: 0, otDec: 0, phDec: 0, daysWorked: 0 };
       if (emp.status !== 'ACTIVE' && hRec.totalDec <= 0) return;
 
+      // Guard: skip monthly staff whose startDate is after this month's payday and logged 0 hours
+      if (emp.startDate && emp.startDate > paydayInfo.dateStr && hRec.totalDec <= 0) return;
+
       var adj = getMonthlyAdj(store, ym, emp.id);
       var basicSalary = Number((Number(emp.rate) || 0).toFixed(2));
       var staffMeals = (adj.mealOverride !== null && adj.mealOverride !== undefined && adj.mealOverride !== '')
@@ -336,22 +457,22 @@
       var incentive = Number((Number(adj.incentive) || 0).toFixed(2));
 
       var gross = Number((basicSalary + staffMeals + incentive).toFixed(2));
-      var paye = calculateMonthlyPAYE(gross);
+      var paye = calculateMonthlyPAYE(gross, emp.idNumber, paydayInfo.dateStr);
 
       var uifBase = Math.min(gross, UIF_MONTHLY_CEILING);
       var uifEmp = Number((uifBase * 0.01).toFixed(2));
       var uifEr = Number((uifBase * 0.01).toFixed(2));
       var sdlEr = store.sdlEnabled ? Number((gross * 0.01).toFixed(2)) : 0;
 
-      // Monthly advances / loans due on or before payday
+      // Period-aware monthly advances / loans due on or before payday
       var rawLoanDue = 0;
       var loanLabels = [];
       store.loans.forEach(function (ln) {
         if (ln.empId === emp.id && ln.loanDate <= paydayInfo.dateStr) {
-          var rem = getLoanRemaining(ln);
-          if (rem > 0) {
-            rawLoanDue += Math.min(Number(ln.installmentAmount) || 0, rem);
-            loanLabels.push(getLoanInstallmentLabel(ln));
+          var mSched = getLoanDueForMonth(ln, ym);
+          if (mSched.due > 0) {
+            rawLoanDue += mSched.due;
+            loanLabels.push(mSched.label);
           }
         }
       });
@@ -473,6 +594,7 @@
     var tbody = document.getElementById('uniformTableBody');
     if (!tbody) return;
     var store = HRPApp.getActiveStore();
+    var activeMon = HRPApp.state.activeWeekStart;
 
     if (store.uniforms.length === 0) {
       tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-slate-400">No uniforms issued yet.</td></tr>';
@@ -480,7 +602,7 @@
     }
 
     tbody.innerHTML = store.uniforms.map(function (u) {
-      var rem = getUniformRemaining(u);
+      var rem = getUniformRemainingAsOf(u, activeMon);
       return '<tr class="hover:bg-slate-50">' +
         '<td class="p-2 font-mono">' + HRPApp.escapeHtml(u.issueDate) + '</td>' +
         '<td class="p-2 font-semibold text-slate-900">' + HRPApp.escapeHtml(findEmpName(store, u.empId)) + '</td>' +
@@ -502,7 +624,7 @@
         var id = btn.getAttribute('data-pay-uni');
         var u = store.uniforms.find(function (x) { return x.id === id; });
         if (!u) return;
-        var rem = getUniformRemaining(u);
+        var rem = getUniformRemainingAsOf(u, activeMon);
         var step = Math.min(rem, Number(u.weeklyInstallment) || 0);
         u.paidAmount = Number(((Number(u.paidAmount) || 0) + step).toFixed(2));
         HRPApp.saveState();
@@ -526,6 +648,8 @@
     var tbody = document.getElementById('loansTableBody');
     if (!tbody) return;
     var store = HRPApp.getActiveStore();
+    var activeMon = HRPApp.state.activeWeekStart;
+    var activeYm = HRPApp.state.activeMonth;
 
     if (store.loans.length === 0) {
       tbody.innerHTML = '<tr><td colspan="8" class="p-4 text-center text-slate-400">No upfront advances or staff loans recorded.</td></tr>';
@@ -533,8 +657,9 @@
     }
 
     tbody.innerHTML = store.loans.map(function (ln) {
-      var rem = getLoanRemaining(ln);
-      var instTag = getLoanInstallmentLabel(ln);
+      var status = getLoanStatusAsOf(store, ln, activeMon, activeYm);
+      var rem = status.remaining;
+      var instTag = status.label;
       return '<tr class="hover:bg-slate-50">' +
         '<td class="p-2 font-mono">' + HRPApp.escapeHtml(ln.loanDate) + '</td>' +
         '<td class="p-2 font-semibold text-slate-900">' + HRPApp.escapeHtml(findEmpName(store, ln.empId)) + '</td>' +
@@ -542,7 +667,7 @@
         '<td class="p-2 text-right font-mono">' + HRPApp.formatCurrency(ln.totalAmount) + '</td>' +
         '<td class="p-2 text-right font-mono text-sky-800">' + HRPApp.formatCurrency(ln.installmentAmount) + '</td>' +
         '<td class="p-2 text-center font-mono font-semibold">' +
-          '<span class="px-2 py-0.5 rounded ' + (rem > 0 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800') + '">' + instTag + '</span>' +
+          '<span class="px-2 py-0.5 rounded ' + (rem > 0 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800') + '">' + HRPApp.escapeHtml(instTag) + '</span>' +
         '</td>' +
         '<td class="p-2 text-right font-mono font-bold ' + (rem > 0 ? 'text-rose-700' : 'text-emerald-700') + '">' + HRPApp.formatCurrency(rem) + '</td>' +
         '<td class="p-2 text-right space-x-1 whitespace-nowrap">' +
@@ -678,7 +803,6 @@
       }).join('');
     }
 
-    // Bind inline weekly incentive inputs
     tbody.querySelectorAll('.wk-incentive-inp').forEach(function (inp) {
       inp.addEventListener('change', function () {
         var empId = inp.getAttribute('data-wk-incentive');
@@ -689,7 +813,6 @@
       });
     });
 
-    // Bind single payslip preview buttons
     tbody.querySelectorAll('[data-open-slip]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var parts = btn.getAttribute('data-open-slip').split('|');
@@ -701,7 +824,6 @@
       });
     });
 
-    // Update Boss Weekly Footer Summary & 10% Cash Draw
     var s = wkData.summary;
     document.getElementById('sumBohNet').textContent = HRPApp.formatCurrency(s.bohNet);
     document.getElementById('sumFohNet').textContent = HRPApp.formatCurrency(s.fohNet);
@@ -753,7 +875,6 @@
       '</tr>';
     }).join('');
 
-    // Totals footer row
     var s = moData.summary;
     tbody.innerHTML += '<tr class="bg-slate-100 font-bold border-t-2 border-slate-300">' +
       '<td colspan="4" class="p-2.5 text-slate-900">MONTHLY TOTALS (Payday: ' + HRPApp.escapeHtml(moData.payday.label) + ')</td>' +
@@ -772,7 +893,8 @@
       inp.addEventListener('change', function () {
         var empId = inp.getAttribute('data-mo-meal');
         var adj = getMonthlyAdj(store, moData.monthStr, empId);
-        adj.mealOverride = parseFloat(inp.value) || 0;
+        // Blank input reverts to profile default meal allowance; explicit 0 sets R0.00
+        adj.mealOverride = inp.value.trim() === '' ? null : Math.max(0, parseFloat(inp.value) || 0);
         HRPApp.saveState();
         renderMonthlyPayrollTable();
       });
@@ -813,7 +935,6 @@
   // FORM SUBMISSION HANDLERS FOR REGISTERS
   // ==========================================================================
   function bindRegisterForms() {
-    // 1. Breakage Form
     document.getElementById('breakageForm')?.addEventListener('submit', function (e) {
       e.preventDefault();
       var store = HRPApp.getActiveStore();
@@ -846,7 +967,6 @@
       HRPApp.toast('Logged breakage entry (subject to 25% BCEA net-pay cap).', 'success');
     });
 
-    // 2. Uniform Form
     document.getElementById('uniformForm')?.addEventListener('submit', function (e) {
       e.preventDefault();
       var store = HRPApp.getActiveStore();
@@ -876,7 +996,6 @@
       HRPApp.toast('Uniform issue recorded.', 'success');
     });
 
-    // 3. Upfront Advances & Loans Form
     document.getElementById('loanForm')?.addEventListener('submit', function (e) {
       e.preventDefault();
       var store = HRPApp.getActiveStore();
@@ -906,7 +1025,6 @@
       HRPApp.toast('Staff advance added to ledger.', 'success');
     });
 
-    // 4. Leave Tracker Form
     document.getElementById('leaveForm')?.addEventListener('submit', function (e) {
       e.preventDefault();
       var store = HRPApp.getActiveStore();
@@ -934,7 +1052,6 @@
       HRPApp.toast('Paid leave recorded for active week (' + HRPApp.state.activeWeekStart + ').', 'success');
     });
 
-    // SDL Toggle Checkbox
     document.getElementById('sdlToggleCheckbox')?.addEventListener('change', function (e) {
       var store = HRPApp.getActiveStore();
       store.sdlEnabled = e.target.checked;
@@ -942,7 +1059,6 @@
       renderMonthlyPayrollTable();
     });
 
-    // Recalculate Payroll Button
     document.getElementById('btnRecalcPayroll')?.addEventListener('click', function () {
       renderAllRegistersAndPayroll();
       HRPApp.toast('Payroll recalculated from latest timesheet & registers.', 'success');
