@@ -1,170 +1,257 @@
-/* ============================================================================
-   FILE 2 OF 6: store-data.js
-   Multi-Store State Management, Employee Master Vault, Cycle/Date Helpers,
-   Compliance Scanner, & JSON Backup/Restore
-   ============================================================================ */
 (function () {
   'use strict';
 
   var STORAGE_KEY = 'hospitality_hr_payroll_suite_v1';
 
-  // South African National Public Holidays (2026 & 2027) for automatic 2.0x detection
   var DEFAULT_SA_PUBLIC_HOLIDAYS = [
-    '2026-01-01', // New Year's Day
-    '2026-03-21', // Human Rights Day
-    '2026-04-03', // Good Friday
-    '2026-04-06', // Family Day
-    '2026-04-27', // Freedom Day
-    '2026-05-01', // Workers' Day
-    '2026-06-16', // Youth Day
-    '2026-08-09', // National Women's Day
-    '2026-08-10', // Public Holiday (Women's Day observed)
-    '2026-09-24', // Heritage Day
-    '2026-12-16', // Day of Reconciliation
-    '2026-12-25', // Christmas Day
-    '2026-12-26', // Day of Goodwill
-    '2027-01-01', // New Year's Day
-    '2027-03-21', // Human Rights Day
-    '2027-03-22', // Public Holiday (Human Rights Day observed)
-    '2027-03-26', // Good Friday
-    '2027-03-29', // Family Day
-    '2027-04-27', // Freedom Day
-    '2027-05-01'  // Workers' Day
+    '2026-01-01',
+    '2026-03-21',
+    '2026-04-03',
+    '2026-04-06',
+    '2026-04-27',
+    '2026-05-01',
+    '2026-06-16',
+    '2026-08-09',
+    '2026-08-10',
+    '2026-09-24',
+    '2026-12-16',
+    '2026-12-25',
+    '2026-12-26'
   ];
 
-  // Sabino Canyon Spur baseline roster (matches Weekly Hourly, Weekly Fixed & Monthly Salaried structures)
-  function buildSpurDefaultEmployees() {
+  var LEGACY_SAMPLE_IDS = {
+    emp_spur_01: true,
+    emp_spur_02: true,
+    emp_spur_03: true,
+    emp_spur_04: true,
+    emp_spur_05: true,
+    emp_spur_06: true,
+    emp_spur_07: true,
+    emp_spur_08: true,
+    emp_spur_09: true,
+    emp_spur_10: true,
+    emp_spur_11: true,
+    emp_spur_12: true,
+    emp_spur_13: true
+  };
+
+  function buildSpurWagesRoster() {
     return [
       {
-        id: 'emp_spur_01',
-        pilotNumber: '1',
-        fullName: 'Andiswa Mkhize',
-        pdfAlias: 'Andiswa',
-        idNumber: '9004120842081',
+        id: 'emp_sab_01',
+        pilotNumber: '',
+        fullName: 'Bongiwe Nxedlana',
+        pdfAlias: '',
+        idNumber: '7803190480087',
         permitExpiry: '',
-        startDate: '2023-03-01',
-        jobTitle: 'Floor Manager',
-        dept: 'MANAGER_FOH',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: 'Monthly salaried manager — paid last Friday'
-      },
-      {
-        id: 'emp_spur_02',
-        pilotNumber: '2',
-        fullName: 'Carel van der Merwe',
-        pdfAlias: 'Carel',
-        idNumber: '8809155123084',
-        permitExpiry: '',
-        startDate: '2022-11-01',
-        jobTitle: 'Kitchen Manager',
-        dept: 'MANAGER_BOH',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: 'Monthly salaried manager — paid last Friday'
-      },
-      {
-        id: 'emp_spur_03',
-        pilotNumber: '3',
-        fullName: 'Margareth Ndlovu',
-        pdfAlias: 'Margareth',
-        idNumber: '8506200451089',
-        permitExpiry: '',
-        startDate: '2023-06-15',
-        jobTitle: 'Duty Manager',
-        dept: 'MANAGER_SPLIT',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: 'Monthly salaried manager — paid last Friday'
-      },
-      {
-        id: 'emp_spur_04',
-        pilotNumber: '4',
-        fullName: 'Vusumuzi Dlamini',
-        pdfAlias: 'Vusumuzi',
-        idNumber: '9102185674082',
-        permitExpiry: '',
-        startDate: '2024-02-01',
-        jobTitle: 'Shift Manager',
-        dept: 'MANAGER_FOH',
-        payType: 'MONTHLY_SALARY',
-        rate: 8080.81,
-        monthlyMeal: 1000,
-        taxiEligible: false,
-        status: 'ACTIVE',
-        notes: 'Monthly salaried manager — paid last Friday'
-      },
-      {
-        id: 'emp_spur_05',
-        pilotNumber: '5',
-        fullName: 'Mthokozisi Khumalo',
-        pdfAlias: 'Mthokozisi',
-        idNumber: '9208115432087',
-        permitExpiry: '',
-        startDate: '2023-08-01',
-        jobTitle: 'Head Griller',
+        startDate: '2024-09-06',
+        jobTitle: 'Salad / Dishes',
         dept: 'BOH',
-        payType: 'WEEKLY_FIXED',
-        rate: 1850.00,
+        payType: 'HOURLY',
+        rate: 30.23,
         monthlyMeal: 0,
         taxiEligible: true,
         status: 'ACTIVE',
-        notes: 'Weekly set rate + Leave + Night Shift'
+        notes: ''
       },
       {
-        id: 'emp_spur_06',
-        pilotNumber: '6',
+        id: 'emp_sab_02',
+        pilotNumber: '',
+        fullName: 'Busisiwe Siqwephu',
+        pdfAlias: '',
+        idNumber: '9509251112083',
+        permitExpiry: '',
+        startDate: '2023-12-10',
+        jobTitle: 'Salad / Dishes',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_03',
+        pilotNumber: '',
+        fullName: 'Belinda Phekezela',
+        pdfAlias: '',
+        idNumber: '9101280311082',
+        permitExpiry: '',
+        startDate: '2026-12-03',
+        jobTitle: 'Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'New Bank Acc'
+      },
+      {
+        id: 'emp_sab_04',
+        pilotNumber: '',
+        fullName: 'Chantal Wynand',
+        pdfAlias: '',
+        idNumber: '8401230180087',
+        permitExpiry: '',
+        startDate: '2025-03-26',
+        jobTitle: 'Tex-Mex / Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_05',
+        pilotNumber: '',
+        fullName: 'Charlene Fanele',
+        pdfAlias: '',
+        idNumber: '9308131221085',
+        permitExpiry: '',
+        startDate: '2026-12-03',
+        jobTitle: 'BOH All Rounder',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'New Bank Acc'
+      },
+      {
+        id: 'emp_sab_06',
+        pilotNumber: '',
+        fullName: 'Chuma Nyatela',
+        pdfAlias: '',
+        idNumber: '9308280693084',
+        permitExpiry: '',
+        startDate: '2026-02-09',
+        jobTitle: 'Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_07',
+        pilotNumber: '',
+        fullName: 'Esethu Adonis',
+        pdfAlias: '',
+        idNumber: '0104130225089',
+        permitExpiry: '',
+        startDate: '2026-10-05',
+        jobTitle: 'BOH All Rounder',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: false,
+        status: 'INACTIVE',
+        notes: 'Immediate Resign 30/11/2026; New Bank Acc'
+      },
+      {
+        id: 'emp_sab_08',
+        pilotNumber: '',
+        fullName: 'Luzuko Willie',
+        pdfAlias: '',
+        idNumber: '9106236094088',
+        permitExpiry: '',
+        startDate: '2026-04-15',
+        jobTitle: 'Chipper',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_09',
+        pilotNumber: '',
+        fullName: 'Mbalentle Vuthela',
+        pdfAlias: '',
+        idNumber: '0509011338084',
+        permitExpiry: '',
+        startDate: '2026-08-07',
+        jobTitle: 'Tex-Mex / Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_10',
+        pilotNumber: '',
+        fullName: 'Mthokozisi Siphoko',
+        pdfAlias: '',
+        idNumber: '9910275639085',
+        permitExpiry: '',
+        startDate: '2025-10-12',
+        jobTitle: 'Griller',
+        dept: 'BOH',
+        payType: 'WEEKLY_FIXED',
+        rate: 1600,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_11',
+        pilotNumber: '',
+        fullName: 'Musa Mzilikazi',
+        pdfAlias: '',
+        idNumber: '0509190756080',
+        permitExpiry: '',
+        startDate: '2024-07-05',
+        jobTitle: 'Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_12',
+        pilotNumber: '',
         fullName: 'Phumla Tyesi',
-        pdfAlias: 'Phumla Tyesi',
-        idNumber: '8911030321085',
+        pdfAlias: '',
+        idNumber: '9204201363081',
         permitExpiry: '',
-        startDate: '2023-09-10',
-        jobTitle: 'Senior Kitchen Lead',
+        startDate: '2024-06-01',
+        jobTitle: 'Tex-Mex',
         dept: 'BOH',
         payType: 'WEEKLY_FIXED',
-        rate: 1750.00,
+        rate: 1616,
         monthlyMeal: 0,
         taxiEligible: true,
         status: 'ACTIVE',
-        notes: 'Weekly set rate'
+        notes: 'Borrowed R3500'
       },
       {
-        id: 'emp_spur_07',
-        pilotNumber: '7',
-        fullName: 'John Wynand',
-        pdfAlias: 'John Wynand',
-        idNumber: '8705145098083',
+        id: 'emp_sab_13',
+        pilotNumber: '',
+        fullName: 'Rethabile Lefata',
+        pdfAlias: '',
+        idNumber: '9910240776089',
         permitExpiry: '',
-        startDate: '2024-01-15',
-        jobTitle: 'Kitchen Supervisor',
+        startDate: '2026-07-20',
+        jobTitle: 'Dishwasher',
         dept: 'BOH',
-        payType: 'WEEKLY_FIXED',
-        rate: 1700.00,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Weekly set rate'
-      },
-      {
-        id: 'emp_spur_08',
-        pilotNumber: '8',
-        fullName: 'Busisiwe Jacobs',
-        pdfAlias: 'Busisiwe',
-        idNumber: '9503220789081',
-        permitExpiry: '',
-        startDate: '2024-04-01',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'WEEKLY_HOURLY',
+        payType: 'HOURLY',
         rate: 30.23,
         monthlyMeal: 0,
         taxiEligible: true,
@@ -172,16 +259,16 @@
         notes: ''
       },
       {
-        id: 'emp_spur_09',
-        pilotNumber: '9',
-        fullName: 'Lisa Petersen',
-        pdfAlias: 'Lisa',
-        idNumber: '9708190412086',
+        id: 'emp_sab_14',
+        pilotNumber: '',
+        fullName: 'Samuel Mkhwanazi',
+        pdfAlias: '',
+        idNumber: '0006015224089',
         permitExpiry: '',
-        startDate: '2024-05-12',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'WEEKLY_HOURLY',
+        startDate: '2026-04-24',
+        jobTitle: 'Chipper /Sculler',
+        dept: 'BOH',
+        payType: 'HOURLY',
         rate: 30.23,
         monthlyMeal: 0,
         taxiEligible: true,
@@ -189,16 +276,33 @@
         notes: ''
       },
       {
-        id: 'emp_spur_10',
-        pilotNumber: '10',
-        fullName: 'Anicia September',
+        id: 'emp_sab_15',
+        pilotNumber: '',
+        fullName: 'Sinelizwe Vellum',
+        pdfAlias: '',
+        idNumber: '0307250907085',
+        permitExpiry: '',
+        startDate: '2026-03-27',
+        jobTitle: 'Making',
+        dept: 'BOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_16',
+        pilotNumber: '',
+        fullName: 'Anicia Alexis September',
         pdfAlias: 'Anicia September',
-        idNumber: '9601150567088',
+        idNumber: '0508100611088',
         permitExpiry: '',
-        startDate: '2024-07-01',
+        startDate: '2025-09-09',
         jobTitle: 'Waiter',
         dept: 'FOH',
-        payType: 'WEEKLY_HOURLY',
+        payType: 'HOURLY',
         rate: 30.23,
         monthlyMeal: 0,
         taxiEligible: true,
@@ -206,188 +310,537 @@
         notes: ''
       },
       {
-        id: 'emp_spur_11',
-        pilotNumber: '11',
-        fullName: 'Jayden Swartz',
-        pdfAlias: 'Jayden Swartz',
-        idNumber: '0104255234080',
+        id: 'emp_sab_17',
+        pilotNumber: '',
+        fullName: 'Chandre Moses',
+        pdfAlias: '',
+        idNumber: '0711060631084',
         permitExpiry: '',
-        startDate: '2025-02-01',
-        jobTitle: 'Waiter',
-        dept: 'FOH',
-        payType: 'WEEKLY_HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: ''
-      },
-      {
-        id: 'emp_spur_12',
-        pilotNumber: '12',
-        fullName: 'Lucia Mudukuti',
-        pdfAlias: 'Lucia Mudukuti',
-        idNumber: 'FN9845123',
-        permitExpiry: '2027-02-28',
-        startDate: '2024-09-01',
-        jobTitle: 'Sculler / Kitchen',
-        dept: 'BOH',
-        payType: 'WEEKLY_HOURLY',
-        rate: 30.23,
-        monthlyMeal: 0,
-        taxiEligible: true,
-        status: 'ACTIVE',
-        notes: 'Asylum/Work Permit — track expiry'
-      },
-      {
-        id: 'emp_spur_13',
-        pilotNumber: '13',
-        fullName: 'Thandiwe Booysen',
-        pdfAlias: 'Thandiwe',
-        idNumber: '9812040654082',
-        permitExpiry: '',
-        startDate: '2025-03-10',
+        startDate: '2025-12-11',
         jobTitle: 'Child Minder',
-        dept: 'CHILD_MINDER',
-        payType: 'WEEKLY_HOURLY',
+        dept: 'FOH',
+        payType: 'HOURLY',
         rate: 30.23,
         monthlyMeal: 0,
         taxiEligible: true,
         status: 'ACTIVE',
-        notes: 'Routes to BOH P&L totals'
+        notes: ''
+      },
+      {
+        id: 'emp_sab_18',
+        pilotNumber: '',
+        fullName: 'Jayden Swartz',
+        pdfAlias: '',
+        idNumber: '0210246275080',
+        permitExpiry: '',
+        startDate: '2025-12-08',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_19',
+        pilotNumber: '',
+        fullName: 'Jordan Kamupungu',
+        pdfAlias: '',
+        idNumber: '322024156F32',
+        permitExpiry: '',
+        startDate: '2026-12-05',
+        jobTitle: 'Runner',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'New Bank Acc'
+      },
+      {
+        id: 'emp_sab_20',
+        pilotNumber: '',
+        fullName: 'Kalina Fikster',
+        pdfAlias: '',
+        idNumber: '7911030096086',
+        permitExpiry: '',
+        startDate: '2026-04-06',
+        jobTitle: 'Runner/Child Minder',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_21',
+        pilotNumber: '',
+        fullName: 'Lee-Ann Fielies',
+        pdfAlias: '',
+        idNumber: '0010020042080',
+        permitExpiry: '',
+        startDate: '2026-10-12',
+        jobTitle: 'Runner',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'New Bank Acc'
+      },
+      {
+        id: 'emp_sab_22',
+        pilotNumber: '',
+        fullName: 'Lee-Ann Jacobus',
+        pdfAlias: '',
+        idNumber: '8511050271087',
+        permitExpiry: '',
+        startDate: '2025-08-01',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_23',
+        pilotNumber: '',
+        fullName: 'Lisa Mashayanyika',
+        pdfAlias: '',
+        idNumber: 'EN227548',
+        permitExpiry: '2025-10-21',
+        startDate: '2024-06-17',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'Permit Waiver (21/10/2025 Waiver)'
+      },
+      {
+        id: 'emp_sab_24',
+        pilotNumber: '',
+        fullName: 'Lubabalo Motsai',
+        pdfAlias: '',
+        idNumber: '0109015241085',
+        permitExpiry: '',
+        startDate: '2026-07-29',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_25',
+        pilotNumber: '',
+        fullName: 'Lucia Mudukuti',
+        pdfAlias: '',
+        idNumber: 'BE257628',
+        permitExpiry: '2026-11-30',
+        startDate: '2024-05-27',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'Permit Waiver (30/11/2026 Waiver)'
+      },
+      {
+        id: 'emp_sab_26',
+        pilotNumber: '',
+        fullName: 'Lydine Gynor Ronelda Felix',
+        pdfAlias: 'Lydine Felix',
+        idNumber: '9905070037081',
+        permitExpiry: '',
+        startDate: '2025-11-02',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_27',
+        pilotNumber: '',
+        fullName: 'Masentle Rapatsinyana',
+        pdfAlias: '',
+        idNumber: '9504080468087',
+        permitExpiry: '',
+        startDate: '2024-06-17',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_28',
+        pilotNumber: '',
+        fullName: 'Meagael Wynand',
+        pdfAlias: '',
+        idNumber: '0608010351088',
+        permitExpiry: '',
+        startDate: '2026-07-23',
+        jobTitle: 'Child Minder',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_29',
+        pilotNumber: '',
+        fullName: 'Olivia Jones',
+        pdfAlias: 'Olivia Jones (Vusi)',
+        idNumber: 'AE224091',
+        permitExpiry: '',
+        startDate: '2024-07-09',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_30',
+        pilotNumber: '',
+        fullName: 'Pamela Mbenzi',
+        pdfAlias: '',
+        idNumber: '9201270340081',
+        permitExpiry: '',
+        startDate: '2024-05-18',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_31',
+        pilotNumber: '',
+        fullName: 'Piet Pieterson',
+        pdfAlias: '',
+        idNumber: '8201085186084',
+        permitExpiry: '',
+        startDate: '2026-10-02',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_32',
+        pilotNumber: '',
+        fullName: 'Rowan Garwe',
+        pdfAlias: '',
+        idNumber: 'BE063409',
+        permitExpiry: '2025-09-12',
+        startDate: '1988-09-23',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'Permit Waiver (12/09/2025 Waiver); New Bank Acc'
+      },
+      {
+        id: 'emp_sab_33',
+        pilotNumber: '',
+        fullName: 'Sophie Khwayi',
+        pdfAlias: '',
+        idNumber: '9110040846089',
+        permitExpiry: '',
+        startDate: '2026-07-28',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: 'New Bank Acc'
+      },
+      {
+        id: 'emp_sab_34',
+        pilotNumber: '',
+        fullName: 'Takunda Machakaire',
+        pdfAlias: '',
+        idNumber: 'AE199888',
+        permitExpiry: '',
+        startDate: '2023-12-04',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_35',
+        pilotNumber: '',
+        fullName: 'Zizipho Rolomana',
+        pdfAlias: '',
+        idNumber: '9312240447086',
+        permitExpiry: '',
+        startDate: '2026-07-28',
+        jobTitle: 'Waiter',
+        dept: 'FOH',
+        payType: 'HOURLY',
+        rate: 30.23,
+        monthlyMeal: 0,
+        taxiEligible: true,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_36',
+        pilotNumber: '',
+        fullName: 'John Wynand',
+        pdfAlias: '',
+        idNumber: '8405055207081',
+        permitExpiry: '',
+        startDate: '2023-11-01',
+        jobTitle: 'BOH Manager',
+        dept: 'MGMT',
+        payType: 'WEEKLY_FIXED',
+        rate: 1842,
+        monthlyMeal: 1000,
+        taxiEligible: false,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_37',
+        pilotNumber: '',
+        fullName: 'Andiswa Madlebe',
+        pdfAlias: 'Andiswa Dyantyi',
+        idNumber: '8504160713080',
+        permitExpiry: '',
+        startDate: '2022-05-21',
+        jobTitle: 'BOH Manager',
+        dept: 'MGMT',
+        payType: 'MONTHLY_SALARY',
+        rate: 8080.81,
+        monthlyMeal: 1000,
+        taxiEligible: false,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_38',
+        pilotNumber: '',
+        fullName: 'Carel Christiaan Stassen',
+        pdfAlias: 'Cornelius Stassen',
+        idNumber: '0606195426089',
+        permitExpiry: '',
+        startDate: '2025-09-29',
+        jobTitle: 'BOH /FOH Manager',
+        dept: 'MGMT',
+        payType: 'MONTHLY_SALARY',
+        rate: 8080.81,
+        monthlyMeal: 1000,
+        taxiEligible: false,
+        status: 'ACTIVE',
+        notes: ''
+      },
+      {
+        id: 'emp_sab_39',
+        pilotNumber: '',
+        fullName: 'Margareth Zass',
+        pdfAlias: 'Margareth Zass MONTHLY',
+        idNumber: '8110040063082',
+        permitExpiry: '',
+        startDate: '2026-11-02',
+        jobTitle: 'Cashier',
+        dept: 'MGMT',
+        payType: 'MONTHLY_SALARY',
+        rate: 8080.81,
+        monthlyMeal: 0,
+        taxiEligible: false,
+        status: 'ACTIVE',
+        notes: 'R500pm Increase until R10k'
+      },
+      {
+        id: 'emp_sab_40',
+        pilotNumber: '',
+        fullName: 'Vusumuzi Nchenga',
+        pdfAlias: 'Vusi Ngwenya',
+        idNumber: 'AE729412',
+        permitExpiry: '',
+        startDate: '2024-02-10',
+        jobTitle: 'FOH Manager',
+        dept: 'MGMT',
+        payType: 'MONTHLY_SALARY',
+        rate: 8080.81,
+        monthlyMeal: 1000,
+        taxiEligible: false,
+        status: 'ACTIVE',
+        notes: ''
       }
     ];
+  }
+
+  function isLegacySampleRoster(employees) {
+    if (!Array.isArray(employees) || employees.length === 0) return false;
+    var sampleHits = 0;
+    for (var i = 0; i < employees.length; i++) {
+      var emp = employees[i] || {};
+      if (LEGACY_SAMPLE_IDS[emp.id] || emp.fullName === 'Andiswa Mkhize' || emp.fullName === 'Carel van der Merwe') {
+        sampleHits++;
+      }
+    }
+    return sampleHits >= 2;
   }
 
   function createEmptyStore(id, name, seedEmployees) {
     return {
       id: id,
       name: name,
-      uifRef: '',
-      payeRef: '',
-      sdlEnabled: true,
-      employees: seedEmployees || [],
-      // dailyLogs[YYYY-MM-DD] = { dateStr, locked, entries: [ { empId, pilotNumber, pdfName, punches, rawMins, breakMins, breakDedMins, finalMins, finalDec, lateShift, taxiPaid, nsoFlag, notes } ] }
-      dailyLogs: {},
-      // weeklyAdjustments["YYYY-MM-DD__empId"] = { incentive: 0, overrideNormal: null, overrideSun: null, overrideOt: null, overridePh: null }
-      weeklyAdjustments: {},
-      // monthlyAdjustments["YYYY-MM__empId"] = { incentive: 0, mealOverride: null, manualHours: null }
-      monthlyAdjustments: {},
+      employees: Array.isArray(seedEmployees) ? seedEmployees : [],
+      dailyShifts: {},
+      lockedDates: {},
       breakages: [],
       uniforms: [],
       loans: [],
       leaves: [],
-      publicHolidays: DEFAULT_SA_PUBLIC_HOLIDAYS.slice()
+      weeklyOverrides: {},
+      monthlyOverrides: {}
     };
   }
 
   function createDefaultState() {
     return {
-      version: 1,
+      version: 2,
       activeStoreId: 'spur_sabino',
-      activeWeekStart: '2026-11-30', // Monday
+      activeWeekStart: '2026-11-30',
       activeMonth: '2026-12',
+      importShiftDate: '2026-11-30',
+      publicHolidays: DEFAULT_SA_PUBLIC_HOLIDAYS.slice(),
       stores: {
-        spur_sabino: createEmptyStore('spur_sabino', 'Sabino Canyon Spur', buildSpurDefaultEmployees()),
-        kauai_store: createEmptyStore('kauai_store', 'Kauai (From 01 Mar)', [])
+        spur_sabino: createEmptyStore('spur_sabino', 'Sabino Canyon Spur (Malmesbury)', buildSpurWagesRoster()),
+        tdk_knysna: createEmptyStore('tdk_knysna', 'The Daily Coffee Café (Knysna)', []),
+        heritage_1702: createEmptyStore('heritage_1702', '1702 Heritage Kitchen (Durbanville Hills)', [])
       }
     };
   }
 
-  // ==========================================================================
-  // DATE & CYCLE UTILITIES (Mon-Sun Weekly, Last Friday Monthly)
-  // ==========================================================================
   function parseISODate(dateStr) {
     if (!dateStr || typeof dateStr !== 'string') return null;
-    var parts = dateStr.split('-');
-    if (parts.length !== 3) return null;
-    var y = parseInt(parts[0], 10);
-    var m = parseInt(parts[1], 10) - 1;
-    var d = parseInt(parts[2], 10);
-    var dt = new Date(Date.UTC(y, m, d));
+    var m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    var dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
     return isNaN(dt.getTime()) ? null : dt;
   }
 
   function formatISODate(dt) {
-    var y = dt.getUTCFullYear();
-    var m = String(dt.getUTCMonth() + 1).padStart(2, '0');
-    var d = String(dt.getUTCDate()).padStart(2, '0');
+    if (!(dt instanceof Date) || isNaN(dt.getTime())) return '';
+    var y = dt.getFullYear();
+    var m = String(dt.getMonth() + 1).padStart(2, '0');
+    var d = String(dt.getDate()).padStart(2, '0');
     return y + '-' + m + '-' + d;
   }
 
   function addDaysISO(dateStr, days) {
     var dt = parseISODate(dateStr);
     if (!dt) return dateStr;
-    dt.setUTCDate(dt.getUTCDate() + days);
+    dt.setDate(dt.getDate() + Number(days || 0));
     return formatISODate(dt);
   }
 
-  // Snap any date to Monday of that Mon-Sun cycle
   function getMondayOfDate(dateStr) {
-    var dt = parseISODate(dateStr);
-    if (!dt) return '2026-11-30';
-    var day = dt.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+    var dt = parseISODate(dateStr) || new Date();
+    var day = dt.getDay();
     var diff = day === 0 ? -6 : 1 - day;
-    dt.setUTCDate(dt.getUTCDate() + diff);
+    dt.setDate(dt.getDate() + diff);
     return formatISODate(dt);
   }
 
   function formatShortDisplayDate(dateStr) {
     var dt = parseISODate(dateStr);
-    if (!dt) return dateStr;
+    if (!dt) return dateStr || '';
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return days[dt.getUTCDay()] + ' ' + String(dt.getUTCDate()).padStart(2, '0') + ' ' + months[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear();
+    return String(dt.getDate()).padStart(2, '0') + ' ' + months[dt.getMonth()];
   }
 
   function getWeekDates(mondayStr, publicHolidays) {
     var mon = getMondayOfDate(mondayStr);
-    var phList = publicHolidays || DEFAULT_SA_PUBLIC_HOLIDAYS;
+    var hols = Array.isArray(publicHolidays) ? publicHolidays : DEFAULT_SA_PUBLIC_HOLIDAYS;
     var dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     var result = [];
     for (var i = 0; i < 7; i++) {
-      var dStr = addDaysISO(mon, i);
-      var dt = parseISODate(dStr);
-      var dd = String(dt.getUTCDate()).padStart(2, '0');
-      var mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      var iso = addDaysISO(mon, i);
       result.push({
-        index: i,
-        dateStr: dStr,
-        dayShort: dayNames[i],
-        shortDate: dd + '/' + mm,
+        iso: iso,
+        dayIndex: i,
+        dayName: dayNames[i],
+        shortLabel: dayNames[i] + ' ' + formatShortDisplayDate(iso),
         isSunday: i === 6,
-        isPublicHoliday: phList.indexOf(dStr) !== -1
+        isPublicHoliday: hols.indexOf(iso) !== -1
       });
     }
     return result;
   }
 
-  // Monthly payday is strictly the last Friday of the selected YYYY-MM
   function getLastFridayOfMonth(ymStr) {
-    if (!ymStr || ymStr.indexOf('-') === -1) ymStr = '2026-12';
+    if (!ymStr || !/^\d{4}-\d{2}$/.test(ymStr)) return '';
     var parts = ymStr.split('-');
-    var y = parseInt(parts[0], 10);
-    var m = parseInt(parts[1], 10); // 1-12
-    // Day 0 of next month is last day of current month
-    var lastDay = new Date(Date.UTC(y, m, 0));
-    var dow = lastDay.getUTCDay(); // 5 = Friday
-    var back = (dow >= 5) ? (dow - 5) : (dow + 2);
-    lastDay.setUTCDate(lastDay.getUTCDate() - back);
-    var iso = formatISODate(lastDay);
-    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return {
-      dateStr: iso,
-      label: 'Fri ' + String(lastDay.getUTCDate()).padStart(2, '0') + ' ' + months[lastDay.getUTCMonth()] + ' ' + y
-    };
+    var y = Number(parts[0]);
+    var m = Number(parts[1]);
+    var lastDay = new Date(y, m, 0, 12, 0, 0);
+    while (lastDay.getDay() !== 5) {
+      lastDay.setDate(lastDay.getDate() - 1);
+    }
+    return formatISODate(lastDay);
   }
 
   function formatCurrency(val) {
-    var num = Number(val) || 0;
-    var sign = num < 0 ? '-' : '';
+    var num = Number(val);
+    if (!isFinite(num)) num = 0;
+    var neg = num < 0;
     var abs = Math.abs(num).toFixed(2);
     var parts = abs.split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return sign + 'R ' + parts.join('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return (neg ? '-R ' : 'R ') + parts.join('.');
   }
 
   function escapeHtml(str) {
@@ -400,65 +853,6 @@
       .replace(/'/g, '&#39;');
   }
 
-  // ==========================================================================
-  // PERSISTENCE & SCHEMA MIGRATION
-  // ==========================================================================
-  function loadState() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        var fresh = createDefaultState();
-        saveState(fresh);
-        return fresh;
-      }
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || !parsed.stores) {
-        return createDefaultState();
-      }
-      if (!parsed.stores.spur_sabino) {
-        parsed.stores.spur_sabino = createEmptyStore('spur_sabino', 'Sabino Canyon Spur', buildSpurDefaultEmployees());
-      }
-      if (!parsed.stores.kauai_store) {
-        parsed.stores.kauai_store = createEmptyStore('kauai_store', 'Kauai (From 01 Mar)', []);
-      }
-      if (!parsed.activeStoreId || !parsed.stores[parsed.activeStoreId]) {
-        parsed.activeStoreId = 'spur_sabino';
-      }
-      parsed.activeWeekStart = getMondayOfDate(parsed.activeWeekStart || '2026-11-30');
-      if (!parsed.activeMonth) parsed.activeMonth = '2026-12';
-
-      Object.keys(parsed.stores).forEach(function (k) {
-        var st = parsed.stores[k];
-        st.employees = Array.isArray(st.employees) ? st.employees : [];
-        st.dailyLogs = st.dailyLogs && typeof st.dailyLogs === 'object' ? st.dailyLogs : {};
-        st.weeklyAdjustments = st.weeklyAdjustments && typeof st.weeklyAdjustments === 'object' ? st.weeklyAdjustments : {};
-        st.monthlyAdjustments = st.monthlyAdjustments && typeof st.monthlyAdjustments === 'object' ? st.monthlyAdjustments : {};
-        st.breakages = Array.isArray(st.breakages) ? st.breakages : [];
-        st.uniforms = Array.isArray(st.uniforms) ? st.uniforms : [];
-        st.loans = Array.isArray(st.loans) ? st.loans : [];
-        st.leaves = Array.isArray(st.leaves) ? st.leaves : [];
-        st.publicHolidays = Array.isArray(st.publicHolidays) ? st.publicHolidays : DEFAULT_SA_PUBLIC_HOLIDAYS.slice();
-      });
-
-      return parsed;
-    } catch (err) {
-      console.error('Failed to load state from localStorage:', err);
-      return createDefaultState();
-    }
-  }
-
-  function saveState(targetState) {
-    var st = targetState || HRPApp.state;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
-    } catch (err) {
-      toast('Warning: Browser storage quota reached. Download a JSON backup immediately.', 'error');
-    }
-  }
-
-  // ==========================================================================
-  // EVENT BUS & TOAST HELPER
-  // ==========================================================================
   var listeners = {};
 
   function on(eventName, fn) {
@@ -468,405 +862,467 @@
 
   function emit(eventName, payload) {
     var list = listeners[eventName] || [];
-    list.forEach(function (fn) {
+    for (var i = 0; i < list.length; i++) {
       try {
-        fn(payload);
-      } catch (e) {
-        console.error('Event listener error for ' + eventName + ':', e);
+        list[i](payload);
+      } catch (err) {
+        console.error('HRPApp listener error [' + eventName + ']:', err);
       }
-    });
+    }
   }
 
-  var toastTimer = null;
   function toast(msg, type) {
-    var el = document.getElementById('globalToast');
+    var el = document.getElementById('toastBanner');
     if (!el) return;
     el.textContent = msg;
-    el.classList.remove('hidden', 'bg-slate-900', 'bg-emerald-800', 'bg-rose-800', 'bg-amber-700');
-    if (type === 'error') el.classList.add('bg-rose-800');
-    else if (type === 'warn') el.classList.add('bg-amber-700');
-    else if (type === 'success') el.classList.add('bg-emerald-800');
-    else el.classList.add('bg-slate-900');
-
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
+    el.className = 'fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold transition-all duration-200 ';
+    if (type === 'error') {
+      el.className += 'bg-rose-600 text-white';
+    } else if (type === 'warn') {
+      el.className += 'bg-amber-600 text-white';
+    } else {
+      el.className += 'bg-slate-900 text-white';
+    }
+    el.classList.remove('hidden');
+    clearTimeout(el._hideTimer);
+    el._hideTimer = setTimeout(function () {
       el.classList.add('hidden');
-    }, 3800);
+    }, 3400);
   }
 
-  // ==========================================================================
-  // EMPLOYEE MATCHING (Pilot # First, Then PDF Alias / Surname)
-  // ==========================================================================
+  function loadState() {
+    var fallback = createDefaultState();
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        saveState(fallback);
+        return fallback;
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') {
+        saveState(fallback);
+        return fallback;
+      }
+
+      var merged = Object.assign({}, fallback, parsed);
+      merged.publicHolidays = Array.isArray(parsed.publicHolidays) && parsed.publicHolidays.length
+        ? parsed.publicHolidays
+        : DEFAULT_SA_PUBLIC_HOLIDAYS.slice();
+
+      merged.stores = Object.assign({}, fallback.stores, parsed.stores || {});
+      var storeIds = Object.keys(merged.stores);
+      var migrated = false;
+
+      for (var i = 0; i < storeIds.length; i++) {
+        var sid = storeIds[i];
+        var st = merged.stores[sid] || {};
+        merged.stores[sid] = {
+          id: sid,
+          name: st.name || (fallback.stores[sid] ? fallback.stores[sid].name : sid),
+          employees: Array.isArray(st.employees) ? st.employees : [],
+          dailyShifts: st.dailyShifts && typeof st.dailyShifts === 'object' ? st.dailyShifts : {},
+          lockedDates: st.lockedDates && typeof st.lockedDates === 'object' ? st.lockedDates : {},
+          breakages: Array.isArray(st.breakages) ? st.breakages : [],
+          uniforms: Array.isArray(st.uniforms) ? st.uniforms : [],
+          loans: Array.isArray(st.loans) ? st.loans : [],
+          leaves: Array.isArray(st.leaves) ? st.leaves : [],
+          weeklyOverrides: st.weeklyOverrides && typeof st.weeklyOverrides === 'object' ? st.weeklyOverrides : {},
+          monthlyOverrides: st.monthlyOverrides && typeof st.monthlyOverrides === 'object' ? st.monthlyOverrides : {}
+        };
+      }
+
+      if (merged.stores.spur_sabino) {
+        var spurEmps = merged.stores.spur_sabino.employees;
+        if (isLegacySampleRoster(spurEmps) || spurEmps.length === 0) {
+          merged.stores.spur_sabino.employees = buildSpurWagesRoster();
+          migrated = true;
+        }
+      }
+
+      if (!merged.stores[merged.activeStoreId]) {
+        merged.activeStoreId = 'spur_sabino';
+      }
+
+      if (migrated) {
+        saveState(merged);
+      }
+      return merged;
+    } catch (err) {
+      console.error('Failed to load HRPApp state:', err);
+      return fallback;
+    }
+  }
+
+  function saveState(targetState) {
+    var st = targetState || HRPApp.state;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
+    } catch (err) {
+      console.error('Failed to save HRPApp state:', err);
+      toast('Storage quota warning: export a JSON backup now.', 'error');
+    }
+  }
+
   function normalizeNameTokens(name) {
     return String(name || '')
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
-      .filter(function (t) { return t.length > 1; });
+      .filter(Boolean);
   }
 
   function matchEmployee(store, pilotNumber, pdfName) {
-    var emps = (store && store.employees) || [];
-    var pNum = String(pilotNumber || '').trim();
-    var pNameClean = String(pdfName || '').trim().toLowerCase();
+    var targetStore = store || getActiveStore();
+    if (!targetStore || !Array.isArray(targetStore.employees)) return null;
 
-    // 1. Match by Pilot Empl Number (Active first, then any)
-    if (pNum) {
-      var byNumActive = emps.find(function (e) {
-        return e.status === 'ACTIVE' && String(e.pilotNumber || '').trim() === pNum;
-      });
-      if (byNumActive) return byNumActive;
-
-      var byNumAny = emps.find(function (e) {
-        return String(e.pilotNumber || '').trim() === pNum;
-      });
-      if (byNumAny) return byNumAny;
+    var cleanPilot = String(pilotNumber || '').trim().replace(/^0+/, '');
+    if (cleanPilot) {
+      for (var i = 0; i < targetStore.employees.length; i++) {
+        var emp = targetStore.employees[i];
+        var empPilot = String(emp.pilotNumber || '').trim().replace(/^0+/, '');
+        if (empPilot && empPilot === cleanPilot) {
+          return emp;
+        }
+      }
     }
 
-    if (!pNameClean) return null;
+    var rawPdf = String(pdfName || '').trim().toLowerCase();
+    if (!rawPdf) return null;
 
-    // 2. Exact match on pdfAlias or fullName
-    var exact = emps.find(function (e) {
-      return String(e.pdfAlias || '').trim().toLowerCase() === pNameClean ||
-             String(e.fullName || '').trim().toLowerCase() === pNameClean;
-    });
-    if (exact) return exact;
+    for (var j = 0; j < targetStore.employees.length; j++) {
+      var e = targetStore.employees[j];
+      if (String(e.fullName || '').trim().toLowerCase() === rawPdf) return e;
+      if (e.pdfAlias && String(e.pdfAlias).trim().toLowerCase() === rawPdf) return e;
+    }
 
-    // 3. Token overlap (handles "September, Anicia" vs "Anicia September" or first-name aliases like "Busisiwe")
-    var pdfTokens = normalizeNameTokens(pdfName);
+    var pdfTokens = normalizeNameTokens(rawPdf);
     if (pdfTokens.length === 0) return null;
 
     var bestMatch = null;
     var bestScore = 0;
-    emps.forEach(function (e) {
-      var candidateTokens = normalizeNameTokens((e.pdfAlias || '') + ' ' + (e.fullName || ''));
-      var overlap = 0;
-      pdfTokens.forEach(function (t) {
-        if (candidateTokens.indexOf(t) !== -1) overlap++;
-      });
-      if (overlap > bestScore) {
-        bestScore = overlap;
-        bestMatch = e;
+    for (var k = 0; k < targetStore.employees.length; k++) {
+      var cand = targetStore.employees[k];
+      var candStrings = [cand.fullName || '', cand.pdfAlias || ''];
+      for (var c = 0; c < candStrings.length; c++) {
+        var candTokens = normalizeNameTokens(candStrings[c]);
+        if (candTokens.length === 0) continue;
+        var hits = 0;
+        for (var t = 0; t < pdfTokens.length; t++) {
+          if (candTokens.indexOf(pdfTokens[t]) !== -1) hits++;
+        }
+        var score = hits / Math.max(pdfTokens.length, candTokens.length);
+        if (hits >= 2 && score > bestScore) {
+          bestScore = score;
+          bestMatch = cand;
+        }
       }
-    });
+    }
 
-    return bestScore > 0 ? bestMatch : null;
+    return bestScore >= 0.5 ? bestMatch : null;
   }
 
-  // ==========================================================================
-  // COMPLIANCE SCANNER (Permits/Waivers Expiring <= 60 Days, Missing IDs, >11h/55h)
-  // ==========================================================================
   function evaluateComplianceAlerts() {
     var store = getActiveStore();
+    var today = parseISODate(HRPApp.state.activeWeekStart) || new Date();
     var alerts = [];
-    var today = new Date();
-    var todayUTC = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    var sixtyDaysMs = 60 * 24 * 60 * 60 * 1000;
 
-    store.employees.forEach(function (emp) {
-      if (emp.status !== 'ACTIVE') return;
-      if (!emp.idNumber || String(emp.idNumber).trim().length < 6) {
-        alerts.push({
-          level: 'WARN',
-          message: emp.fullName + ': Missing valid SA ID / Passport number (required for uFiling).'
-        });
-      }
+    if (!store) return alerts;
+
+    for (var i = 0; i < store.employees.length; i++) {
+      var emp = store.employees[i];
+      if (emp.status === 'INACTIVE') continue;
+
       if (emp.permitExpiry) {
         var expDt = parseISODate(emp.permitExpiry);
         if (expDt) {
-          var diff = expDt.getTime() - todayUTC;
-          if (diff < 0) {
+          var diffDays = Math.ceil((expDt.getTime() - today.getTime()) / 86400000);
+          if (diffDays < 0) {
             alerts.push({
-              level: 'CRITICAL',
-              message: emp.fullName + ': Work Permit / Waiver EXPIRED on ' + emp.permitExpiry + '!'
+              level: 'danger',
+              employee: emp.fullName,
+              message: emp.fullName + ' work permit/waiver expired on ' + emp.permitExpiry + '.'
             });
-          } else if (diff <= sixtyDaysMs) {
-            var daysLeft = Math.ceil(diff / (24 * 60 * 60 * 1000));
+          } else if (diffDays <= 45) {
             alerts.push({
-              level: 'WARN',
-              message: emp.fullName + ': Work Permit / Waiver expires in ' + daysLeft + ' days (' + emp.permitExpiry + ').'
+              level: 'warn',
+              employee: emp.fullName,
+              message: emp.fullName + ' work permit/waiver expires on ' + emp.permitExpiry + ' (' + diffDays + ' days).'
             });
           }
         }
       }
-    });
-
-    // Check active week shifts > 11h or weekly > 55h
-    var weekDays = getWeekDates(HRPApp.state.activeWeekStart, store.publicHolidays);
-    var weeklyMinsByEmp = {};
-    weekDays.forEach(function (wd) {
-      var log = store.dailyLogs[wd.dateStr];
-      if (!log || !Array.isArray(log.entries)) return;
-      log.entries.forEach(function (entry) {
-        if (!entry.empId || entry.nsoFlag) return;
-        var mins = Number(entry.finalMins) || 0;
-        weeklyMinsByEmp[entry.empId] = (weeklyMinsByEmp[entry.empId] || 0) + mins;
-        if (mins > 11 * 60) {
-          var empObj = store.employees.find(function (e) { return e.id === entry.empId; });
-          var label = empObj ? empObj.fullName : entry.pdfName;
-          alerts.push({
-            level: 'WARN',
-            message: label + ' worked ' + (mins / 60).toFixed(2) + 'h on ' + wd.dayShort + ' ' + wd.shortDate + ' (>11h daily BCEA limit).'
-          });
-        }
-      });
-    });
-
-    Object.keys(weeklyMinsByEmp).forEach(function (empId) {
-      if (weeklyMinsByEmp[empId] > 55 * 60) {
-        var empObj = store.employees.find(function (e) { return e.id === empId; });
-        if (empObj) {
-          alerts.push({
-            level: 'CRITICAL',
-            message: empObj.fullName + ' logged ' + (weeklyMinsByEmp[empId] / 60).toFixed(2) + 'h this week (>55h weekly BCEA cap).'
-          });
-        }
-      }
-    });
+    }
 
     var badge = document.getElementById('complianceAlertBadge');
     if (badge) {
-      badge.textContent = alerts.length + (alerts.length === 1 ? ' Compliance Alert' : ' Compliance Alerts');
-      badge.classList.remove('bg-amber-600', 'bg-rose-700', 'bg-emerald-700');
-      if (alerts.some(function (a) { return a.level === 'CRITICAL'; })) {
-        badge.classList.add('bg-rose-700');
-      } else if (alerts.length > 0) {
-        badge.classList.add('bg-amber-600');
+      if (alerts.length > 0) {
+        badge.textContent = alerts.length + ' Alert' + (alerts.length > 1 ? 's' : '');
+        badge.classList.remove('hidden');
       } else {
-        badge.classList.add('bg-emerald-700');
+        badge.classList.add('hidden');
       }
     }
 
-    var banner = document.getElementById('permitWarningBanner');
-    if (banner) {
-      if (alerts.length === 0) {
-        banner.classList.add('hidden');
-        banner.innerHTML = '';
+    var permitBanner = document.getElementById('permitWarningBanner');
+    if (permitBanner) {
+      if (alerts.length > 0) {
+        permitBanner.innerHTML =
+          '<strong>Compliance Notice (' + alerts.length + '):</strong> ' +
+          alerts.map(function (a) { return escapeHtml(a.message); }).join(' &bull; ');
+        permitBanner.classList.remove('hidden');
       } else {
-        banner.classList.remove('hidden');
-        banner.innerHTML = '<div class="font-bold mb-1">Active HR &amp; BCEA Compliance Alerts (' + alerts.length + '):</div>' +
-          '<ul class="list-disc pl-5 space-y-0.5">' +
-          alerts.map(function (a) { return '<li>' + escapeHtml(a.message) + '</li>'; }).join('') +
-          '</ul>';
+        permitBanner.classList.add('hidden');
       }
     }
 
     return alerts;
   }
 
-  // ==========================================================================
-  // UI RENDERING: HEADER CYCLES, LOCKED DAYS STRIP, & EMPLOYEE VAULT
-  // ==========================================================================
   function getActiveStore() {
-    return HRPApp.state.stores[HRPApp.state.activeStoreId];
+    var st = HRPApp.state;
+    if (!st || !st.stores) return null;
+    return st.stores[st.activeStoreId] || st.stores.spur_sabino || null;
   }
 
   function updateCycleLabels() {
-    var mon = getMondayOfDate(HRPApp.state.activeWeekStart);
-    HRPApp.state.activeWeekStart = mon;
-    var sun = addDaysISO(mon, 6);
-
-    var weekInput = document.getElementById('activeWeekStart');
-    if (weekInput && weekInput.value !== mon) weekInput.value = mon;
-
-    var weekEndLabel = document.getElementById('activeWeekEndLabel');
-    if (weekEndLabel) weekEndLabel.textContent = '→ ' + formatShortDisplayDate(sun);
-
-    var monthInput = document.getElementById('activeMonthInput');
-    if (monthInput && monthInput.value !== HRPApp.state.activeMonth) {
-      monthInput.value = HRPApp.state.activeMonth;
+    var st = HRPApp.state;
+    var weekDates = getWeekDates(st.activeWeekStart, st.publicHolidays);
+    var startLbl = formatShortDisplayDate(weekDates[0].iso);
+    var endLbl = formatShortDisplayDate(weekDates[6].iso);
+    var badge = document.getElementById('activeWeekRangeBadge');
+    if (badge) {
+      badge.textContent = startLbl + ' – ' + endLbl;
     }
-
-    var lastFri = getLastFridayOfMonth(HRPApp.state.activeMonth);
-    var friLabel = document.getElementById('lastFridayLabel');
-    if (friLabel) friLabel.textContent = 'Payday: ' + lastFri.label;
-
-    renderLockedDaysStrip();
   }
 
   function renderLockedDaysStrip() {
     var container = document.getElementById('lockedDaysChips');
-    if (!container) return;
     var store = getActiveStore();
-    var weekDays = getWeekDates(HRPApp.state.activeWeekStart, store.publicHolidays);
-    var shiftInput = document.getElementById('importShiftDate');
-    var activeImportDate = shiftInput ? shiftInput.value : '';
+    if (!container || !store) return;
 
-    container.innerHTML = weekDays.map(function (wd) {
-      var log = store.dailyLogs[wd.dateStr];
-      var isLocked = log && log.locked;
-      var count = log && Array.isArray(log.entries) ? log.entries.length : 0;
-      var isSelected = wd.dateStr === activeImportDate;
-
+    var weekDates = getWeekDates(HRPApp.state.activeWeekStart, HRPApp.state.publicHolidays);
+    var html = '';
+    for (var i = 0; i < weekDates.length; i++) {
+      var d = weekDates[i];
+      var isLocked = !!store.lockedDates[d.iso];
       var cls = isLocked
-        ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
-        : 'bg-slate-100 text-slate-600 border-slate-300';
-      if (isSelected) cls += ' ring-2 ring-sky-600 font-bold';
-
-      var statusText = isLocked ? ('Locked (' + count + ')') : 'Open';
-      return '<button type="button" data-week-date="' + wd.dateStr + '" class="week-day-chip px-2 py-0.5 rounded border text-[11px] ' + cls + '">' +
-        wd.dayShort + ' ' + wd.shortDate + ': ' + statusText +
+        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+        : 'bg-slate-100 text-slate-600 border-slate-200';
+      var icon = isLocked ? '🔒' : '🔓';
+      html +=
+        '<button type="button" data-toggle-lock-date="' + d.iso + '" ' +
+        'class="px-2.5 py-1 rounded-lg border text-xs font-medium transition hover:opacity-80 ' + cls + '">' +
+        icon + ' ' + escapeHtml(d.shortLabel) +
         '</button>';
-    }).join('');
+    }
+    container.innerHTML = html;
 
-    container.querySelectorAll('.week-day-chip').forEach(function (chip) {
-      chip.addEventListener('click', function () {
-        var d = chip.getAttribute('data-week-date');
-        if (shiftInput) {
-          shiftInput.value = d;
-          renderLockedDaysStrip();
-          emit('importDateSelected', d);
+    var buttons = container.querySelectorAll('[data-toggle-lock-date]');
+    for (var b = 0; b < buttons.length; b++) {
+      buttons[b].addEventListener('click', function () {
+        var iso = this.getAttribute('data-toggle-lock-date');
+        if (!iso || !store) return;
+        if (store.lockedDates[iso]) {
+          delete store.lockedDates[iso];
+          toast('Unlocked ' + iso + ' for editing.', 'warn');
+        } else {
+          store.lockedDates[iso] = true;
+          toast('Locked ' + iso + '.', 'info');
         }
+        saveState();
+        renderLockedDaysStrip();
+        emit('shifts:updated', { date: iso });
       });
-    });
+    }
   }
 
   function formatDeptBadge(dept) {
-    var map = {
-      BOH: '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">BOH</span>',
-      FOH: '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 font-semibold">FOH</span>',
-      CHILD_MINDER: '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">Child Minder → BOH</span>',
-      MANAGER_BOH: '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 font-semibold">Mgr (BOH)</span>',
-      MANAGER_FOH: '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 font-semibold">Mgr (FOH)</span>',
-      MANAGER_SPLIT: '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 font-semibold">Mgr (Split)</span>'
-    };
-    return map[dept] || escapeHtml(dept);
+    if (dept === 'BOH') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">BOH</span>';
+    if (dept === 'FOH') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">FOH</span>';
+    if (dept === 'MGMT') return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800">MGMT</span>';
+    return '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">' + escapeHtml(dept || 'STAFF') + '</span>';
   }
 
   function formatPayTypeLabel(payType) {
-    if (payType === 'WEEKLY_HOURLY') return 'Weekly Hourly';
-    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
     if (payType === 'MONTHLY_SALARY') return 'Monthly Salary';
-    return payType;
+    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
+    return 'Hourly';
   }
 
   function renderEmployeeTable() {
     var tbody = document.getElementById('employeeTableBody');
-    if (!tbody) return;
-
     var store = getActiveStore();
-    var query = (document.getElementById('empSearchInput')?.value || '').trim().toLowerCase();
-    var statusFilter = document.getElementById('empStatusFilter')?.value || 'ACTIVE';
+    if (!tbody || !store) return;
 
-    var today = new Date();
-    var todayUTC = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    var sixtyDaysMs = 60 * 24 * 60 * 60 * 1000;
+    var searchEl = document.getElementById('empSearchInput');
+    var statusEl = document.getElementById('empStatusFilter');
+    var query = searchEl ? String(searchEl.value || '').trim().toLowerCase() : '';
+    var statusFilter = statusEl ? String(statusEl.value || 'ALL') : 'ALL';
 
-    var filtered = store.employees.filter(function (emp) {
-      if (statusFilter === 'ACTIVE' && emp.status !== 'ACTIVE') return false;
-      if (statusFilter === 'EXPIRING') {
-        if (!emp.permitExpiry) return false;
-        var expDt = parseISODate(emp.permitExpiry);
-        if (!expDt || (expDt.getTime() - todayUTC) > sixtyDaysMs) return false;
-      }
+    var list = store.employees.filter(function (emp) {
+      if (statusFilter !== 'ALL' && emp.status !== statusFilter) return false;
       if (!query) return true;
-      var hay = [emp.pilotNumber, emp.fullName, emp.pdfAlias, emp.idNumber, emp.jobTitle].join(' ').toLowerCase();
+      var hay = [
+        emp.pilotNumber,
+        emp.fullName,
+        emp.pdfAlias,
+        emp.idNumber,
+        emp.jobTitle,
+        emp.dept,
+        emp.notes
+      ].join(' ').toLowerCase();
       return hay.indexOf(query) !== -1;
     });
 
-    if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="13" class="p-6 text-center text-slate-400">No employees match the current filter. Click "+ Add Employee" or load the Spur baseline roster.</td></tr>';
+    if (list.length === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="9" class="px-4 py-8 text-center text-sm text-slate-500">' +
+        'No employees match the current filter.' +
+        '</td></tr>';
       return;
     }
 
-    tbody.innerHTML = filtered.map(function (emp) {
-      var permitBadge = '<span class="text-slate-400">—</span>';
-      if (emp.permitExpiry) {
-        var expDt = parseISODate(emp.permitExpiry);
-        var isExpired = expDt && expDt.getTime() < todayUTC;
-        var isSoon = expDt && !isExpired && (expDt.getTime() - todayUTC) <= sixtyDaysMs;
-        var pCls = isExpired ? 'bg-rose-100 text-rose-800 font-bold' : (isSoon ? 'bg-amber-100 text-amber-900 font-semibold' : 'text-slate-700');
-        permitBadge = '<span class="px-1.5 py-0.5 rounded ' + pCls + '">' + escapeHtml(emp.permitExpiry) + '</span>';
-      }
+    var rowsHtml = '';
+    for (var i = 0; i < list.length; i++) {
+      var emp = list[i];
+      var rateSuffix = emp.payType === 'MONTHLY_SALARY' ? '/mo' : (emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/hr');
+      var aliasHtml = emp.pdfAlias
+        ? '<div class="text-xs text-slate-500">POS Alias: ' + escapeHtml(emp.pdfAlias) + '</div>'
+        : '';
+      var notesHtml = emp.notes
+        ? '<div class="text-xs text-amber-700 mt-0.5">' + escapeHtml(emp.notes) + '</div>'
+        : '';
+      var permitHtml = emp.permitExpiry
+        ? '<div class="text-xs text-rose-700">Exp: ' + escapeHtml(emp.permitExpiry) + '</div>'
+        : '';
+      var statusBadge = emp.status === 'INACTIVE'
+        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">Inactive</span>'
+        : '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Active</span>';
 
-      var statusBadge = emp.status === 'ACTIVE'
-        ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">Active</span>'
-        : '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">Resigned</span>';
+      rowsHtml +=
+        '<tr class="border-b border-slate-100 hover:bg-slate-50 transition">' +
+          '<td class="px-3 py-2.5 text-xs font-mono text-slate-700">' + (emp.pilotNumber ? '#' + escapeHtml(emp.pilotNumber) : '<span class="text-slate-400">—</span>') + '</td>' +
+          '<td class="px-3 py-2.5">' +
+            '<div class="font-semibold text-slate-900 text-sm">' + escapeHtml(emp.fullName) + '</div>' +
+            aliasHtml +
+            notesHtml +
+          '</td>' +
+          '<td class="px-3 py-2.5 text-xs font-mono text-slate-700">' +
+            '<div>' + escapeHtml(emp.idNumber) + '</div>' +
+            permitHtml +
+          '</td>' +
+          '<td class="px-3 py-2.5 text-xs text-slate-600">' + escapeHtml(emp.startDate || '—') + '</td>' +
+          '<td class="px-3 py-2.5">' +
+            '<div class="text-xs font-medium text-slate-800">' + escapeHtml(emp.jobTitle) + '</div>' +
+            '<div class="mt-0.5">' + formatDeptBadge(emp.dept) + '</div>' +
+          '</td>' +
+          '<td class="px-3 py-2.5 text-xs text-slate-700">' +
+            '<div class="font-semibold text-slate-900">' + formatCurrency(emp.rate) + '<span class="text-slate-500 font-normal">' + rateSuffix + '</span></div>' +
+            '<div class="text-slate-500">' + formatPayTypeLabel(emp.payType) + '</div>' +
+          '</td>' +
+          '<td class="px-3 py-2.5 text-xs text-slate-700">' +
+            '<div>Meal: ' + formatCurrency(emp.monthlyMeal || 0) + '</div>' +
+            '<div>Taxi: ' + (emp.taxiEligible ? '<span class="text-emerald-700 font-medium">Yes</span>' : '<span class="text-slate-400">No</span>') + '</div>' +
+          '</td>' +
+          '<td class="px-3 py-2.5">' + statusBadge + '</td>' +
+          '<td class="px-3 py-2.5 text-right whitespace-nowrap">' +
+            '<button type="button" data-edit-emp="' + escapeHtml(emp.id) + '" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold mr-1">Edit</button>' +
+            '<button type="button" data-del-emp="' + escapeHtml(emp.id) + '" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">Delete</button>' +
+          '</td>' +
+        '</tr>';
+    }
 
-      var rateSuffix = emp.payType === 'WEEKLY_HOURLY' ? '/hr' : (emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/mo');
+    tbody.innerHTML = rowsHtml;
 
-      return '<tr class="hover:bg-slate-50">' +
-        '<td class="p-2.5 font-mono font-semibold text-slate-700">' + escapeHtml(emp.pilotNumber || '—') + '</td>' +
-        '<td class="p-2.5 font-semibold text-slate-900">' + escapeHtml(emp.fullName) + '</td>' +
-        '<td class="p-2.5 text-slate-600">' + escapeHtml(emp.pdfAlias || '—') + '</td>' +
-        '<td class="p-2.5 font-mono text-slate-700">' + escapeHtml(emp.idNumber) + '</td>' +
-        '<td class="p-2.5">' + permitBadge + '</td>' +
-        '<td class="p-2.5 text-slate-600">' + escapeHtml(emp.startDate) + '</td>' +
-        '<td class="p-2.5 text-slate-800">' + escapeHtml(emp.jobTitle) + '</td>' +
-        '<td class="p-2.5">' + formatDeptBadge(emp.dept) + '</td>' +
-        '<td class="p-2.5 text-slate-700">' + formatPayTypeLabel(emp.payType) + '</td>' +
-        '<td class="p-2.5 text-right font-semibold text-slate-900">' + formatCurrency(emp.rate) + '<span class="text-[10px] text-slate-400">' + rateSuffix + '</span></td>' +
-        '<td class="p-2.5 text-center">' + (emp.taxiEligible ? '<span class="text-emerald-700 font-bold">Yes</span>' : '<span class="text-slate-400">No</span>') + '</td>' +
-        '<td class="p-2.5 text-center">' + statusBadge + '</td>' +
-        '<td class="p-2.5 text-right whitespace-nowrap space-x-1">' +
-          '<button type="button" data-edit-emp="' + emp.id + '" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold">Edit</button>' +
-          '<button type="button" data-del-emp="' + emp.id + '" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold">Del</button>' +
-        '</td>' +
-      '</tr>';
-    }).join('');
-
-    tbody.querySelectorAll('[data-edit-emp]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        openEmployeeModal(btn.getAttribute('data-edit-emp'));
+    var editBtns = tbody.querySelectorAll('[data-edit-emp]');
+    for (var eIdx = 0; eIdx < editBtns.length; eIdx++) {
+      editBtns[eIdx].addEventListener('click', function () {
+        openEmployeeModal(this.getAttribute('data-edit-emp'));
       });
-    });
+    }
 
-    tbody.querySelectorAll('[data-del-emp]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var id = btn.getAttribute('data-del-emp');
-        var emp = store.employees.find(function (e) { return e.id === id; });
-        if (!emp) return;
-        if (!window.confirm('Delete ' + emp.fullName + ' from ' + store.name + '? (Tip: Set Status to Resigned instead if they have historical pay runs.)')) return;
-        store.employees = store.employees.filter(function (e) { return e.id !== id; });
+    var delBtns = tbody.querySelectorAll('[data-del-emp]');
+    for (var dIdx = 0; dIdx < delBtns.length; dIdx++) {
+      delBtns[dIdx].addEventListener('click', function () {
+        var empId = this.getAttribute('data-del-emp');
+        var target = store.employees.find(function (x) { return x.id === empId; });
+        if (!target) return;
+        if (!window.confirm('Remove ' + target.fullName + ' from the Staff & Rates Vault?')) return;
+        store.employees = store.employees.filter(function (x) { return x.id !== empId; });
         saveState();
         refreshAllCoreUI();
-        toast('Employee removed.', 'warn');
+        toast('Removed ' + target.fullName + '.', 'warn');
       });
-    });
+    }
   }
 
   function refreshEmployeeSelects() {
     var store = getActiveStore();
-    var activeEmps = store.employees.filter(function (e) { return e.status === 'ACTIVE'; });
-    var optionsHtml = activeEmps.length === 0
-      ? '<option value="">No active staff in store</option>'
-      : activeEmps.map(function (e) {
-          return '<option value="' + e.id + '">' + escapeHtml(e.fullName) + ' (' + escapeHtml(e.jobTitle) + ')</option>';
-        }).join('');
+    if (!store) return;
 
-    ['brkEmpSelect', 'uniEmpSelect', 'loanEmpSelect', 'lvEmpSelect'].forEach(function (selId) {
-      var sel = document.getElementById(selId);
-      if (sel) sel.innerHTML = optionsHtml;
+    var activeEmployees = store.employees.slice().sort(function (a, b) {
+      return String(a.fullName || '').localeCompare(String(b.fullName || ''));
     });
+
+    var selectIds = [
+      'breakageEmpSelect',
+      'uniformEmpSelect',
+      'loanEmpSelect',
+      'leaveEmpSelect',
+      'payslipEmpSelect',
+      'manualShiftEmpSelect'
+    ];
+
+    var optionsHtml = '<option value="">-- Select Employee --</option>';
+    for (var i = 0; i < activeEmployees.length; i++) {
+      var emp = activeEmployees[i];
+      var tag = emp.status === 'INACTIVE' ? ' [Inactive]' : '';
+      optionsHtml += '<option value="' + escapeHtml(emp.id) + '">' + escapeHtml(emp.fullName + ' (' + emp.dept + ')' + tag) + '</option>';
+    }
+
+    for (var s = 0; s < selectIds.length; s++) {
+      var el = document.getElementById(selectIds[s]);
+      if (!el) continue;
+      var prev = el.value;
+      el.innerHTML = optionsHtml;
+      if (prev) el.value = prev;
+    }
+
+    var taggedSelects = document.querySelectorAll('select[data-employee-select]');
+    for (var t = 0; t < taggedSelects.length; t++) {
+      var sel = taggedSelects[t];
+      var prevVal = sel.value;
+      sel.innerHTML = optionsHtml;
+      if (prevVal) sel.value = prevVal;
+    }
   }
 
-  // ==========================================================================
-  // EMPLOYEE MODAL HANDLERS
-  // ==========================================================================
   function openEmployeeModal(empId) {
     var modal = document.getElementById('employeeModal');
-    var form = document.getElementById('employeeForm');
-    if (!modal || !form) return;
-    form.reset();
-
     var store = getActiveStore();
-    var emp = empId ? store.employees.find(function (e) { return e.id === empId; }) : null;
+    if (!modal || !store) return;
 
-    document.getElementById('employeeModalTitle').textContent = emp ? ('Edit Employee: ' + emp.fullName) : ('Add Employee — ' + store.name);
+    var titleEl = document.getElementById('employeeModalTitle');
+    var emp = empId ? store.employees.find(function (x) { return x.id === empId; }) : null;
+
+    if (titleEl) {
+      titleEl.textContent = emp ? 'Edit Employee — ' + emp.fullName : 'Add New Employee';
+    }
+
     document.getElementById('empInternalId').value = emp ? emp.id : '';
     document.getElementById('empPilotNumber').value = emp ? (emp.pilotNumber || '') : '';
-    document.getElementById('empFullName').value = emp ? emp.fullName : '';
+    document.getElementById('empFullName').value = emp ? (emp.fullName || '') : '';
     document.getElementById('empPdfAlias').value = emp ? (emp.pdfAlias || '') : '';
-    document.getElementById('empIdNumber').value = emp ? emp.idNumber : '';
+    document.getElementById('empIdNumber').value = emp ? (emp.idNumber || '') : '';
     document.getElementById('empPermitExpiry').value = emp ? (emp.permitExpiry || '') : '';
-    document.getElementById('empStartDate').value = emp ? emp.startDate : HRPApp.state.activeWeekStart;
-    document.getElementById('empJobTitle').value = emp ? emp.jobTitle : '';
-    document.getElementById('empDept').value = emp ? emp.dept : 'FOH';
-    document.getElementById('empPayType').value = emp ? emp.payType : 'WEEKLY_HOURLY';
-    document.getElementById('empRate').value = emp ? emp.rate : 30.23;
+    document.getElementById('empStartDate').value = emp ? (emp.startDate || '') : '';
+    document.getElementById('empJobTitle').value = emp ? (emp.jobTitle || '') : '';
+    document.getElementById('empDept').value = emp ? (emp.dept || 'FOH') : 'FOH';
+    document.getElementById('empPayType').value = emp ? (emp.payType || 'HOURLY') : 'HOURLY';
+    document.getElementById('empRate').value = emp ? (emp.rate !== undefined ? emp.rate : 30.23) : 30.23;
     document.getElementById('empMonthlyMeal').value = emp ? (emp.monthlyMeal || 0) : 0;
-    document.getElementById('empTaxiEligible').checked = emp ? Boolean(emp.taxiEligible) : true;
-    document.getElementById('empStatus').value = emp ? emp.status : 'ACTIVE';
+    document.getElementById('empTaxiEligible').checked = emp ? !!emp.taxiEligible : true;
+    document.getElementById('empStatus').value = emp ? (emp.status || 'ACTIVE') : 'ACTIVE';
     document.getElementById('empNotes').value = emp ? (emp.notes || '') : '';
 
     modal.classList.remove('hidden');
@@ -878,112 +1334,209 @@
   }
 
   function handleEmployeeFormSubmit(e) {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     var store = getActiveStore();
-    var existingId = document.getElementById('empInternalId').value.trim();
+    if (!store) return;
+
+    var internalId = String(document.getElementById('empInternalId').value || '').trim();
+    var fullName = String(document.getElementById('empFullName').value || '').trim();
+    var idNumber = String(document.getElementById('empIdNumber').value || '').trim();
+
+    if (!fullName || !idNumber) {
+      toast('Full Name and SA ID / Passport Number are required.', 'error');
+      return;
+    }
 
     var record = {
-      id: existingId || ('emp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
-      pilotNumber: document.getElementById('empPilotNumber').value.trim(),
-      fullName: document.getElementById('empFullName').value.trim(),
-      pdfAlias: document.getElementById('empPdfAlias').value.trim() || document.getElementById('empFullName').value.trim(),
-      idNumber: document.getElementById('empIdNumber').value.trim(),
-      permitExpiry: document.getElementById('empPermitExpiry').value.trim(),
-      startDate: document.getElementById('empStartDate').value,
-      jobTitle: document.getElementById('empJobTitle').value.trim(),
-      dept: document.getElementById('empDept').value,
-      payType: document.getElementById('empPayType').value,
+      id: internalId || ('emp_' + Date.now()),
+      pilotNumber: String(document.getElementById('empPilotNumber').value || '').trim(),
+      fullName: fullName,
+      pdfAlias: String(document.getElementById('empPdfAlias').value || '').trim(),
+      idNumber: idNumber,
+      permitExpiry: String(document.getElementById('empPermitExpiry').value || '').trim(),
+      startDate: String(document.getElementById('empStartDate').value || '').trim(),
+      jobTitle: String(document.getElementById('empJobTitle').value || '').trim(),
+      dept: String(document.getElementById('empDept').value || 'FOH'),
+      payType: String(document.getElementById('empPayType').value || 'HOURLY'),
       rate: parseFloat(document.getElementById('empRate').value) || 0,
       monthlyMeal: parseFloat(document.getElementById('empMonthlyMeal').value) || 0,
-      taxiEligible: document.getElementById('empTaxiEligible').checked,
-      status: document.getElementById('empStatus').value,
-      notes: document.getElementById('empNotes').value.trim()
+      taxiEligible: !!document.getElementById('empTaxiEligible').checked,
+      status: String(document.getElementById('empStatus').value || 'ACTIVE'),
+      notes: String(document.getElementById('empNotes').value || '').trim()
     };
 
-    if (existingId) {
-      var idx = store.employees.findIndex(function (item) { return item.id === existingId; });
-      if (idx !== -1) store.employees[idx] = record;
+    var existingIdx = store.employees.findIndex(function (x) { return x.id === record.id; });
+    if (existingIdx !== -1) {
+      store.employees[existingIdx] = record;
+      toast('Updated ' + record.fullName + '.', 'info');
     } else {
       store.employees.push(record);
+      toast('Added ' + record.fullName + ' to Staff & Rates Vault.', 'info');
     }
 
     saveState();
     closeEmployeeModal();
     refreshAllCoreUI();
-    toast('Saved employee: ' + record.fullName, 'success');
   }
 
-  // ==========================================================================
-  // JSON BACKUP & RESTORE
-  // ==========================================================================
   function downloadFullBackup() {
-    var payload = JSON.stringify(HRPApp.state, null, 2);
-    var blob = new Blob([payload], { type: 'application/json' });
+    var jsonStr = JSON.stringify(HRPApp.state, null, 2);
+    var blob = new Blob([jsonStr], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = 'HR_Payroll_Suite_Backup_' + new Date().toISOString().slice(0, 10) + '.json';
+    a.download = 'Sabino_HR_Payroll_Backup_' + formatISODate(new Date()) + '.json';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    toast('Full JSON backup downloaded.', 'success');
+    toast('Full JSON backup downloaded.', 'info');
   }
 
   function handleRestoreFile(file) {
     if (!file) return;
     var reader = new FileReader();
-    reader.onload = function (ev) {
+    reader.onload = function (evt) {
       try {
-        var imported = JSON.parse(ev.target.result);
-        if (!imported || !imported.stores) {
-          toast('Invalid backup file format.', 'error');
-          return;
+        var parsed = JSON.parse(String(evt.target.result || ''));
+        if (!parsed || !parsed.stores) {
+          throw new Error('Invalid backup structure.');
         }
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(imported));
-        HRPApp.state = loadState();
+        HRPApp.state = parsed;
+        saveState(HRPApp.state);
         syncHeaderInputsFromState();
         refreshAllCoreUI();
-        toast('Backup restored successfully.', 'success');
+        toast('Backup restored successfully.', 'info');
       } catch (err) {
-        toast('Error parsing JSON backup: ' + err.message, 'error');
+        toast('Could not restore backup JSON: ' + err.message, 'error');
       }
     };
     reader.readAsText(file);
   }
 
   function syncHeaderInputsFromState() {
+    var st = HRPApp.state;
     var storeSel = document.getElementById('storeSelector');
-    if (storeSel) storeSel.value = HRPApp.state.activeStoreId;
+    if (storeSel) storeSel.value = st.activeStoreId;
 
-    var weekInput = document.getElementById('activeWeekStart');
-    if (weekInput) weekInput.value = HRPApp.state.activeWeekStart;
+    var weekInp = document.getElementById('activeWeekStart');
+    if (weekInp) weekInp.value = st.activeWeekStart;
 
-    var monthInput = document.getElementById('activeMonthInput');
-    if (monthInput) monthInput.value = HRPApp.state.activeMonth;
+    var monthInp = document.getElementById('activeMonthInput');
+    if (monthInp) monthInp.value = st.activeMonth;
 
-    var store = getActiveStore();
-    var sdlBox = document.getElementById('sdlToggleCheckbox');
-    if (sdlBox && store) sdlBox.checked = Boolean(store.sdlEnabled);
+    var shiftDateInp = document.getElementById('importShiftDate');
+    if (shiftDateInp) shiftDateInp.value = st.importShiftDate || st.activeWeekStart;
   }
 
   function refreshAllCoreUI() {
     updateCycleLabels();
+    renderLockedDaysStrip();
     renderEmployeeTable();
     refreshEmployeeSelects();
     evaluateComplianceAlerts();
-    emit('stateChanged', HRPApp.state);
+    emit('state:refreshed', HRPApp.state);
   }
 
-  // ==========================================================================
-  // INITIALIZE GLOBAL NAMESPACE & BIND DOM CONTROLS
-  // ==========================================================================
+  function bindCoreListeners() {
+    var storeSel = document.getElementById('storeSelector');
+    if (storeSel) {
+      storeSel.addEventListener('change', function () {
+        HRPApp.state.activeStoreId = this.value;
+        saveState();
+        refreshAllCoreUI();
+      });
+    }
+
+    var weekInp = document.getElementById('activeWeekStart');
+    if (weekInp) {
+      weekInp.addEventListener('change', function () {
+        HRPApp.state.activeWeekStart = getMondayOfDate(this.value);
+        this.value = HRPApp.state.activeWeekStart;
+        saveState();
+        refreshAllCoreUI();
+      });
+    }
+
+    var monthInp = document.getElementById('activeMonthInput');
+    if (monthInp) {
+      monthInp.addEventListener('change', function () {
+        HRPApp.state.activeMonth = this.value;
+        saveState();
+        refreshAllCoreUI();
+      });
+    }
+
+    var shiftDateInp = document.getElementById('importShiftDate');
+    if (shiftDateInp) {
+      shiftDateInp.addEventListener('change', function () {
+        HRPApp.state.importShiftDate = this.value;
+        saveState();
+      });
+    }
+
+    var searchInp = document.getElementById('empSearchInput');
+    if (searchInp) {
+      searchInp.addEventListener('input', renderEmployeeTable);
+    }
+
+    var statusFilter = document.getElementById('empStatusFilter');
+    if (statusFilter) {
+      statusFilter.addEventListener('change', renderEmployeeTable);
+    }
+
+    var btnAdd = document.getElementById('btnAddEmployee');
+    if (btnAdd) {
+      btnAdd.addEventListener('click', function () {
+        openEmployeeModal(null);
+      });
+    }
+
+    var btnLoadRoster = document.getElementById('btnLoadSpurSample');
+    if (btnLoadRoster) {
+      btnLoadRoster.textContent = 'Reload Sabino Wages Roster (40)';
+      btnLoadRoster.addEventListener('click', function () {
+        var store = getActiveStore();
+        if (!store) return;
+        if (!window.confirm('Replace current employee list with the 40 employees from the Sabino Canyon Spur wages sheet?')) return;
+        store.employees = buildSpurWagesRoster();
+        saveState();
+        refreshAllCoreUI();
+        toast('Loaded all 40 Sabino Canyon Spur employees.', 'info');
+      });
+    }
+
+    var btnCloseModal = document.getElementById('btnCloseEmployeeModal');
+    if (btnCloseModal) btnCloseModal.addEventListener('click', closeEmployeeModal);
+
+    var btnCancelModal = document.getElementById('btnCancelEmployeeModal');
+    if (btnCancelModal) btnCancelModal.addEventListener('click', closeEmployeeModal);
+
+    var empForm = document.getElementById('employeeForm');
+    if (empForm) empForm.addEventListener('submit', handleEmployeeFormSubmit);
+
+    var btnBackup = document.getElementById('btnBackupJson');
+    if (btnBackup) btnBackup.addEventListener('click', downloadFullBackup);
+
+    var restoreInput = document.getElementById('restoreJsonInput');
+    if (restoreInput) {
+      restoreInput.addEventListener('change', function () {
+        if (this.files && this.files[0]) {
+          handleRestoreFile(this.files[0]);
+          this.value = '';
+        }
+      });
+    }
+  }
+
   var HRPApp = {
     STORAGE_KEY: STORAGE_KEY,
     DEFAULT_SA_PUBLIC_HOLIDAYS: DEFAULT_SA_PUBLIC_HOLIDAYS,
-    state: loadState(),
-    getActiveStore: getActiveStore,
+    state: null,
+    buildSpurWagesRoster: buildSpurWagesRoster,
+    loadState: loadState,
     saveState: saveState,
+    getActiveStore: getActiveStore,
     on: on,
     emit: emit,
     toast: toast,
@@ -998,120 +1551,22 @@
     escapeHtml: escapeHtml,
     matchEmployee: matchEmployee,
     evaluateComplianceAlerts: evaluateComplianceAlerts,
-    renderLockedDaysStrip: renderLockedDaysStrip,
     renderEmployeeTable: renderEmployeeTable,
     refreshEmployeeSelects: refreshEmployeeSelects,
+    openEmployeeModal: openEmployeeModal,
+    closeEmployeeModal: closeEmployeeModal,
+    renderLockedDaysStrip: renderLockedDaysStrip,
+    updateCycleLabels: updateCycleLabels,
+    downloadFullBackup: downloadFullBackup,
     refreshAllCoreUI: refreshAllCoreUI
   };
 
   window.HRPApp = HRPApp;
+  HRPApp.state = loadState();
 
   document.addEventListener('DOMContentLoaded', function () {
     syncHeaderInputsFromState();
-
-    // Store selector
-    var storeSel = document.getElementById('storeSelector');
-    if (storeSel) {
-      storeSel.addEventListener('change', function () {
-        HRPApp.state.activeStoreId = storeSel.value;
-        saveState();
-        syncHeaderInputsFromState();
-        refreshAllCoreUI();
-        toast('Switched to ' + getActiveStore().name, 'info');
-      });
-    }
-
-    // Active Week Monday selector (snaps any chosen date to Monday of that week)
-    var weekInput = document.getElementById('activeWeekStart');
-    if (weekInput) {
-      weekInput.addEventListener('change', function () {
-        var snapped = getMondayOfDate(weekInput.value);
-        if (snapped !== weekInput.value) {
-          toast('Snapped cycle start to Monday (' + snapped + ') for Mon–Sun week.', 'info');
-        }
-        HRPApp.state.activeWeekStart = snapped;
-        var shiftInput = document.getElementById('importShiftDate');
-        if (shiftInput) shiftInput.value = snapped;
-        saveState();
-        refreshAllCoreUI();
-      });
-    }
-
-    // Active Month selector (computes last Friday payday)
-    var monthInput = document.getElementById('activeMonthInput');
-    if (monthInput) {
-      monthInput.addEventListener('change', function () {
-        HRPApp.state.activeMonth = monthInput.value || '2026-12';
-        saveState();
-        refreshAllCoreUI();
-      });
-    }
-
-    // Shift date input in Panel 1
-    var shiftInput = document.getElementById('importShiftDate');
-    if (shiftInput) {
-      shiftInput.addEventListener('change', function () {
-        renderLockedDaysStrip();
-        emit('importDateSelected', shiftInput.value);
-      });
-    }
-
-    // Compliance alert badge jump
-    var compBadge = document.getElementById('complianceAlertBadge');
-    if (compBadge) {
-      compBadge.addEventListener('click', function () {
-        var empTabBtn = document.querySelector('.tab-btn[data-tab="panel-employees"]');
-        if (empTabBtn) empTabBtn.click();
-      });
-    }
-
-    // Employee Vault controls
-    document.getElementById('btnAddEmployee')?.addEventListener('click', function () { openEmployeeModal(null); });
-    document.getElementById('btnCloseEmployeeModal')?.addEventListener('click', closeEmployeeModal);
-    document.getElementById('btnCancelEmployeeModal')?.addEventListener('click', closeEmployeeModal);
-    document.getElementById('employeeForm')?.addEventListener('submit', handleEmployeeFormSubmit);
-    document.getElementById('empSearchInput')?.addEventListener('input', renderEmployeeTable);
-    document.getElementById('empStatusFilter')?.addEventListener('change', renderEmployeeTable);
-
-    document.getElementById('btnLoadSpurSample')?.addEventListener('click', function () {
-      var store = getActiveStore();
-      if (store.employees.length > 0) {
-        if (!window.confirm('Merge missing Sabino Canyon Spur baseline employees into ' + store.name + '? Existing staff will not be overwritten.')) return;
-      }
-      var samples = buildSpurDefaultEmployees();
-      var added = 0;
-      samples.forEach(function (s) {
-        var exists = store.employees.some(function (e) {
-          return String(e.pilotNumber) === String(s.pilotNumber) || e.fullName.toLowerCase() === s.fullName.toLowerCase();
-        });
-        if (!exists) {
-          store.employees.push(s);
-          added++;
-        }
-      });
-      saveState();
-      refreshAllCoreUI();
-      toast('Added ' + added + ' Spur staff records.', 'success');
-    });
-
-    // Quick Backup / Restore
-    document.getElementById('btnQuickBackup')?.addEventListener('click', downloadFullBackup);
-    document.getElementById('btnQuickRestore')?.addEventListener('click', function () {
-      document.getElementById('jsonRestoreInput')?.click();
-    });
-    document.getElementById('jsonRestoreInput')?.addEventListener('change', function (e) {
-      if (e.target.files && e.target.files[0]) {
-        handleRestoreFile(e.target.files[0]);
-        e.target.value = '';
-      }
-    });
-
-    // Default register form dates to active week start
-    ['brkDate', 'uniDate', 'loanDate'].forEach(function (dId) {
-      var el = document.getElementById(dId);
-      if (el && !el.value) el.value = HRPApp.state.activeWeekStart;
-    });
-
+    bindCoreListeners();
     refreshAllCoreUI();
   });
 })();
