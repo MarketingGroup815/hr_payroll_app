@@ -2,7 +2,8 @@
    FILE 3 OF 6 (UPDATED): pdf-extractor.js
    Pilot POS PDF & CSV Timesheet Ingestion, Coordinate Line Reconstruction,
    Summary-Row NSO Guard, 2–4 Word Employee Name Matching, Micro-Punch (<5m)
-   Filter, Next-Day >01:00 AM NSO Void, Break Top-Up Engine, & Night Shift (>18:00)
+   Filter, Next-Day >01:00 AM NSO Void, Break Top-Up Engine, Night Shift (>18:00),
+   & One-Click Batch Lock All Extracted Days
    ============================================================================ */
 (function () {
   'use strict';
@@ -124,7 +125,6 @@
       var adjustedOutMins = outMins;
       // Next-day rollover check (e.g. In 17:00, Out 00:35 vs Out 02:15)
       if (outMins < inMins) {
-        // Check if explicit next-day date was provided and differs by >1 day
         if (pair.outDateStr && pair.inDateStr && pair.outDateStr > pair.inDateStr) {
           var dayDiff = Math.round((HRPApp.parseISODate(pair.outDateStr) - HRPApp.parseISODate(pair.inDateStr)) / 86400000);
           if (dayDiff > 1) {
@@ -163,7 +163,6 @@
       auditNotes.push('Ignored ' + ignoredMicroCount + ' punch(es) < 5m');
     }
 
-    // Sort valid segments chronologically
     validSegments.sort(function (a, b) { return a.inMins - b.inMins; });
 
     // If any NSO/NSI occurred on the shift, entire day voids to 0:00 until manager overrides
@@ -535,11 +534,10 @@
       previewByDate = mergedByDate;
       previewMode = 'UNSAVED_PREVIEW';
 
-      // If PDF had an explicit date different from default, select the first extracted date automatically
+      // Select the first extracted date automatically so user sees extracted rows immediately
       var activeDateToShow = datesFound.indexOf(targetDate) !== -1 ? targetDate : datesFound[0];
       if (shiftInput && shiftInput.value !== activeDateToShow) {
         shiftInput.value = activeDateToShow;
-        // If extracted date belongs to another week, snap activeWeekStart so user sees it immediately
         var mon = HRPApp.getMondayOfDate(activeDateToShow);
         if (mon !== HRPApp.state.activeWeekStart) {
           HRPApp.state.activeWeekStart = mon;
@@ -553,7 +551,7 @@
       renderPreviewTable();
 
       if (datesFound.length > 1) {
-        HRPApp.toast('Extracted ' + datesFound.length + ' shift dates (' + datesFound.join(', ') + '). Review & lock each day.', 'success');
+        HRPApp.toast('Extracted ' + datesFound.length + ' shift dates (' + datesFound.join(', ') + '). Review or click "Lock All Extracted Days".', 'success');
       } else {
         HRPApp.toast('Extracted ' + mergedByDate[activeDateToShow].length + ' staff records for ' + activeDateToShow + '.', 'success');
       }
@@ -564,8 +562,34 @@
   }
 
   // ==========================================================================
-  // PREVIEW TABLE RENDERING & INTERACTIVE OVERRIDES
+  // PREVIEW TABLE RENDERING, QUEUED BADGE & INTERACTIVE OVERRIDES
   // ==========================================================================
+  function updateQueuedDaysUI() {
+    var badge = document.getElementById('queuedDaysBadge');
+    var btnAll = document.getElementById('btnCommitAllDays');
+    var queuedDates = Object.keys(previewByDate).filter(function (d) {
+      return Array.isArray(previewByDate[d]) && previewByDate[d].length > 0;
+    }).sort();
+    var count = queuedDates.length;
+
+    if (badge) {
+      if (count > 0) {
+        badge.textContent = count + (count === 1 ? ' day queued' : ' days queued');
+        badge.classList.remove('hidden');
+      } else {
+        badge.textContent = '0 days queued';
+        badge.classList.add('hidden');
+      }
+    }
+
+    if (btnAll) {
+      btnAll.disabled = (count === 0);
+      btnAll.textContent = count > 0
+        ? ('Lock All Extracted Days (' + count + ')')
+        : 'Lock All Extracted Days';
+    }
+  }
+
   function getActivePreviewRows() {
     var shiftInput = document.getElementById('importShiftDate');
     var dateStr = (shiftInput && shiftInput.value) ? shiftInput.value : HRPApp.state.activeWeekStart;
@@ -627,6 +651,8 @@
   function renderPreviewTable() {
     var tbody = document.getElementById('pdfPreviewTableBody');
     if (!tbody) return;
+
+    updateQueuedDaysUI();
 
     var store = HRPApp.getActiveStore();
     var activeEmps = store.employees.filter(function (e) { return e.status === 'ACTIVE'; });
@@ -740,7 +766,6 @@
         var parsedOverride = parseManualOverrideInput(inp.value);
         if (!parsedOverride) {
           if (inp.value.trim() === '') {
-            // Re-evaluate from original punches
             var emp = store.employees.find(function (e) { return e.id === target.empId; });
             var fresh = evaluateEmployeeDayPunches(target.punches, emp, target.pilotNumber, target.pdfName);
             Object.assign(target, fresh);
@@ -770,25 +795,10 @@
   }
 
   // ==========================================================================
-  // COMMIT & LOCK DAY TO LEDGER
+  // COMMIT & LOCK SINGLE DAY OR ALL QUEUED DAYS TO LEDGER
   // ==========================================================================
-  function commitActiveDayToLedger() {
-    var ctx = getActivePreviewRows();
-    if (!ctx.rows || ctx.rows.length === 0) {
-      HRPApp.toast('Nothing to lock for ' + ctx.dateStr + '.', 'warn');
-      return;
-    }
-
-    var unmatchedCount = ctx.rows.filter(function (r) { return !r.empId; }).length;
-    if (unmatchedCount > 0) {
-      var proceed = window.confirm(
-        unmatchedCount + ' row(s) are still unmatched to an employee profile and will be skipped in payroll until matched. Lock anyway?'
-      );
-      if (!proceed) return;
-    }
-
-    var store = HRPApp.getActiveStore();
-    var sanitizedEntries = ctx.rows.map(function (r) {
+  function sanitizeEntriesForLedger(rawRows) {
+    return (rawRows || []).map(function (r) {
       return {
         empId: r.empId || '',
         pilotNumber: r.pilotNumber || '',
@@ -806,6 +816,25 @@
         auditNotes: Array.isArray(r.auditNotes) ? r.auditNotes.slice() : []
       };
     });
+  }
+
+  function commitActiveDayToLedger() {
+    var ctx = getActivePreviewRows();
+    if (!ctx.rows || ctx.rows.length === 0) {
+      HRPApp.toast('Nothing to lock for ' + ctx.dateStr + '.', 'warn');
+      return;
+    }
+
+    var unmatchedCount = ctx.rows.filter(function (r) { return !r.empId; }).length;
+    if (unmatchedCount > 0) {
+      var proceed = window.confirm(
+        unmatchedCount + ' row(s) are still unmatched to an employee profile and will be skipped in payroll until matched. Lock anyway?'
+      );
+      if (!proceed) return;
+    }
+
+    var store = HRPApp.getActiveStore();
+    var sanitizedEntries = sanitizeEntriesForLedger(ctx.rows);
 
     store.dailyLogs[ctx.dateStr] = {
       dateStr: ctx.dateStr,
@@ -825,6 +854,61 @@
     renderPreviewTable();
     HRPApp.emit('dayLocked', { dateStr: ctx.dateStr });
     HRPApp.toast('Locked ' + sanitizedEntries.length + ' shifts for ' + ctx.dateStr + ' into weekly ledger.', 'success');
+  }
+
+  function commitAllExtractedDaysToLedger() {
+    var queuedDates = Object.keys(previewByDate).filter(function (d) {
+      return Array.isArray(previewByDate[d]) && previewByDate[d].length > 0;
+    }).sort();
+
+    if (queuedDates.length === 0) {
+      HRPApp.toast('No queued extracted days to lock. Drop Pilot POS PDFs above first.', 'warn');
+      return;
+    }
+
+    var totalUnmatched = 0;
+    var totalNso = 0;
+    queuedDates.forEach(function (dStr) {
+      previewByDate[dStr].forEach(function (r) {
+        if (!r.empId) totalUnmatched++;
+        if (r.nsoFlag) totalNso++;
+      });
+    });
+
+    if (totalUnmatched > 0 || totalNso > 0) {
+      var warnings = [];
+      if (totalNso > 0) warnings.push(totalNso + ' NSO/voided shift(s)');
+      if (totalUnmatched > 0) warnings.push(totalUnmatched + ' unmatched staff row(s)');
+      var proceed = window.confirm(
+        'Lock all ' + queuedDates.length + ' queued day(s) (' + queuedDates[0] + ' to ' + queuedDates[queuedDates.length - 1] + ')?\n\n' +
+        'Across these days there are ' + warnings.join(' and ') + '. You can click any date in the weekly strip afterward to override individual rows and re-lock.\n\nProceed to lock all?'
+      );
+      if (!proceed) return;
+    }
+
+    var store = HRPApp.getActiveStore();
+    var totalShiftsLocked = 0;
+
+    queuedDates.forEach(function (dStr) {
+      var sanitizedEntries = sanitizeEntriesForLedger(previewByDate[dStr]);
+      store.dailyLogs[dStr] = {
+        dateStr: dStr,
+        locked: true,
+        lockedAt: new Date().toISOString(),
+        entries: sanitizedEntries
+      };
+      totalShiftsLocked += sanitizedEntries.length;
+    });
+
+    previewByDate = {};
+    previewMode = 'LOCKED_VIEW';
+
+    HRPApp.saveState();
+    HRPApp.renderLockedDaysStrip();
+    HRPApp.evaluateComplianceAlerts();
+    renderPreviewTable();
+    HRPApp.emit('dayLocked', { dateStr: queuedDates[queuedDates.length - 1], allDates: queuedDates });
+    HRPApp.toast('Locked all ' + queuedDates.length + ' day(s) (' + totalShiftsLocked + ' total shifts) into the weekly ledger.', 'success');
   }
 
   function clearCurrentPreview() {
@@ -885,6 +969,7 @@
     }
 
     document.getElementById('btnCommitDay')?.addEventListener('click', commitActiveDayToLedger);
+    document.getElementById('btnCommitAllDays')?.addEventListener('click', commitAllExtractedDaysToLedger);
     document.getElementById('btnDiscardPreview')?.addEventListener('click', clearCurrentPreview);
 
     HRPApp.on('importDateSelected', function () {
