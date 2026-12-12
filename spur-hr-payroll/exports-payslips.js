@@ -73,9 +73,55 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 1. BCEA Section 32 Printable Payslip Modal & Cards
+   * 1. Self-Contained Print CSS & BCEA Section 32 Printable Payslip Modal
    * -------------------------------------------------------------------------- */
+  function ensurePayslipPrintStyles() {
+    if (document.getElementById('bceaPayslipPrintStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'bceaPayslipPrintStyles';
+    style.textContent = `
+      @media print {
+        body * {
+          visibility: hidden !important;
+        }
+        #payslipPrintModal,
+        #payslipPrintArea,
+        #payslipPrintArea * {
+          visibility: visible !important;
+        }
+        #payslipPrintModal {
+          position: static !important;
+          inset: auto !important;
+          background: #ffffff !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          overflow: visible !important;
+          display: block !important;
+        }
+        #payslipPrintModal button,
+        .no-print {
+          display: none !important;
+        }
+        #payslipPrintArea {
+          width: 100% !important;
+          max-width: 100% !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          box-shadow: none !important;
+        }
+        .payslip-card {
+          break-inside: avoid !important;
+          page-break-inside: avoid !important;
+          margin-bottom: 12px !important;
+          box-shadow: none !important;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   function openPayslipModal(cardsHtml) {
+    ensurePayslipPrintStyles();
     const modal = document.getElementById('payslipPrintModal');
     const area = document.getElementById('payslipPrintArea');
     if (!modal || !area) return;
@@ -581,8 +627,11 @@
         const rec = map.get(emp.id);
         rec.grossRemuneration = round2(rec.grossRemuneration + l.grossWage);
         rec.uifRemuneration = emp.uifExempt ? 0 : Math.min(round2(rec.uifRemuneration + l.grossWage), 17712);
-        rec.uifEmployee = round2(rec.uifEmployee + l.uifEmployee);
-        rec.uifEmployer = round2(rec.uifEmployer + l.uifEmployer);
+        // Align 5-week monthly aggregation to the R17,712 monthly UIF ceiling (R177.12 cap)
+        const cappedEmpUif = emp.uifExempt ? 0 : Math.min(round2(rec.uifEmployee + l.uifEmployee), round2(rec.uifRemuneration * 0.01));
+        const cappedErUif = emp.uifExempt ? 0 : Math.min(round2(rec.uifEmployer + l.uifEmployer), round2(rec.uifRemuneration * 0.01));
+        rec.uifEmployee = cappedEmpUif;
+        rec.uifEmployer = cappedErUif;
         rec.otherDeductions = round2(rec.otherDeductions + l.uniformDeduction + l.loanDeduction + l.breakageDeduction + l.otherDeduction);
         rec.netPay = round2(rec.netPay + l.netPay);
         rec.hoursWorked = round2(rec.hoursWorked + l.totalHours);
@@ -857,6 +906,7 @@
    * 4. Bind Export & Payslip Modal Buttons (Matched to index.html IDs)
    * -------------------------------------------------------------------------- */
   function initExportsAndPayslipsBindings() {
+    ensurePayslipPrintStyles();
     document.getElementById('btnExportOpenHRWeekly')?.addEventListener('click', exportOpenHrWeeklyCsv);
     document.getElementById('btnExportOpenHRMonthly')?.addEventListener('click', exportOpenHrMonthlyCsv);
     document.getElementById('btnExportUIFBulk')?.addEventListener('click', exportUfilingCsv);
