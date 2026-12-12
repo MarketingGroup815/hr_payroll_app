@@ -1,14 +1,32 @@
 /* ============================================================================
-   FILE 6 OF 6: exports-payslips.js
-   Printable / PDF BCEA Payslips (Weekly & Monthly), openHR Pay-Run CSV,
-   Dept of Labour uFiling Bulk CSV, BOH/FOH/Managers P&L Wage Journal (.xlsx),
-   & Formula-Preserving Master Hours & Wages Excel Workbook (.xlsx)
+   FILE 6 OF 6 (UPDATED): exports-payslips.js
+   Printable / PDF BCEA Payslips (Weekly & Monthly with Print Pagination Guard),
+   openHR Pay-Run CSV, Dept of Labour uFiling Bulk CSV (Straddling-Week Safe),
+   BOH/FOH/Managers P&L Wage Journal (.xlsx), & Master Excel Workbook (.xlsx)
    ============================================================================ */
 (function () {
   'use strict';
 
   var UIF_MONTHLY_CEILING = 17712.00;
   var UIF_WEEKLY_CEILING = Number(((UIF_MONTHLY_CEILING * 12) / 52).toFixed(2));
+
+  // ==========================================================================
+  // SELF-CONTAINED PRINT / PDF STYLES FOR BATCH PAYSLIP PRINTING
+  // ==========================================================================
+  function ensurePayslipPrintStyles() {
+    if (document.getElementById('hrp-payslip-print-styles')) return;
+    var style = document.createElement('style');
+    style.id = 'hrp-payslip-print-styles';
+    style.textContent =
+      '@media print {' +
+        'body * { visibility: hidden !important; }' +
+        '#payslipPrintArea, #payslipPrintArea * { visibility: visible !important; }' +
+        '#payslipPrintArea { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; background: #ffffff !important; }' +
+        '.payslip-card { break-inside: avoid !important; page-break-inside: avoid !important; margin-bottom: 14px !important; box-shadow: none !important; }' +
+        '.payslip-card tr { break-inside: avoid !important; page-break-inside: avoid !important; }' +
+      '}';
+    document.head.appendChild(style);
+  }
 
   // ==========================================================================
   // CSV & DOWNLOAD HELPERS (Preserves Leading Zeros on SA ID Numbers)
@@ -144,7 +162,7 @@
       '</tr>';
     }).join('');
 
-    return '<div class="payslip-card border border-slate-400 rounded-md p-4 bg-white text-slate-900">' +
+    return '<div class="payslip-card border border-slate-400 rounded-md p-4 bg-white text-slate-900" style="break-inside: avoid; page-break-inside: avoid;">' +
       '<div class="flex justify-between items-start border-b-2 border-slate-800 pb-2 mb-3">' +
         '<div>' +
           '<div class="text-sm font-bold uppercase tracking-wide">' + HRPApp.escapeHtml(store.name) + '</div>' +
@@ -220,7 +238,7 @@
       return '<tr class="border-b border-slate-200"><td class="py-1 pr-2">' + HRPApp.escapeHtml(dr[0]) + '</td><td class="py-1 pl-2 text-right font-mono font-semibold text-rose-800">' + HRPApp.escapeHtml(dr[1]) + '</td></tr>';
     }).join('');
 
-    return '<div class="payslip-card border border-slate-400 rounded-md p-4 bg-white text-slate-900">' +
+    return '<div class="payslip-card border border-slate-400 rounded-md p-4 bg-white text-slate-900" style="break-inside: avoid; page-break-inside: avoid;">' +
       '<div class="flex justify-between items-start border-b-2 border-slate-800 pb-2 mb-3">' +
         '<div>' +
           '<div class="text-sm font-bold uppercase tracking-wide">' + HRPApp.escapeHtml(store.name) + '</div>' +
@@ -265,6 +283,7 @@
   }
 
   function openSinglePayslip(runType, empId) {
+    ensurePayslipPrintStyles();
     var modal = document.getElementById('payslipPrintModal');
     var area = document.getElementById('payslipPrintArea');
     if (!modal || !area) return;
@@ -292,6 +311,7 @@
   }
 
   function openAllPayslipsForActiveSubtab() {
+    ensurePayslipPrintStyles();
     var modal = document.getElementById('payslipPrintModal');
     var area = document.getElementById('payslipPrintArea');
     if (!modal || !area) return;
@@ -455,7 +475,6 @@
     var monthlyHoursMap = HRPHours.computeMonthlyHoursSummary(ym);
     var moPayroll = HRPRegistersPayroll.computeMonthlyPayroll(ym);
 
-    // Find all unique Monday week starts whose week overlaps the selected YYYY-MM month
     var firstOfMonth = ym + '-01';
     var parts = ym.split('-');
     var lastDayObj = new Date(Date.UTC(parseInt(parts[0], 10), parseInt(parts[1], 10), 0));
@@ -468,18 +487,24 @@
       cursorMon = HRPApp.addDaysISO(cursorMon, 7);
     }
 
-    // Aggregate monthly UIF remuneration per employee across all weeks in the month + monthly run
+    // Assign each weekly pay-run exclusively to the month in which its Sunday period-end falls
+    // so straddling weeks (e.g., Mon 30 Nov – Sun 06 Dec) are never double-counted across months
     var weeklyGrossByEmp = {};
+    var weeklyHoursByEmp = {};
+    var attributedWeeksCount = 0;
+
     weekStartsInMonth.forEach(function (wkMon) {
+      var wkEnd = HRPApp.addDaysISO(wkMon, 6);
+      if (wkEnd.slice(0, 7) !== ym) return;
+      attributedWeeksCount++;
+
       var wkRun = HRPRegistersPayroll.computeWeeklyPayroll(wkMon);
       wkRun.rows.forEach(function (r) {
-        // Only count weeks where employee logged hours, leave, or fixed pay within the month
-        var hasActivityInMonth = r.hoursRow.days.some(function (d) {
-          return d.dateStr.slice(0, 7) === ym && d.status === 'WORKED';
-        }) || r.leavePay > 0 || (r.emp.payType === 'WEEKLY_FIXED' && wkMon.slice(0, 7) === ym);
-
-        if (hasActivityInMonth) {
-          weeklyGrossByEmp[r.emp.id] = (weeklyGrossByEmp[r.emp.id] || 0) + r.gross;
+        if (r.gross > 0) {
+          weeklyGrossByEmp[r.emp.id] = Number(((weeklyGrossByEmp[r.emp.id] || 0) + r.gross).toFixed(2));
+        }
+        if (r.hoursRow && r.hoursRow.actualDec > 0) {
+          weeklyHoursByEmp[r.emp.id] = Number(((weeklyHoursByEmp[r.emp.id] || 0) + r.hoursRow.actualDec).toFixed(2));
         }
       });
     });
@@ -511,7 +536,11 @@
     store.employees.forEach(function (emp) {
       var hRec = monthlyHoursMap[emp.id] || { totalDec: 0 };
       var grossMonth = Number(((weeklyGrossByEmp[emp.id] || 0) + (monthlyGrossByEmp[emp.id] || 0)).toFixed(2));
-      if (emp.status !== 'ACTIVE' && grossMonth <= 0 && hRec.totalDec <= 0) return;
+      var declaredHours = emp.payType === 'MONTHLY_SALARY'
+        ? hRec.totalDec
+        : (weeklyHoursByEmp[emp.id] || 0);
+
+      if (emp.status !== 'ACTIVE' && grossMonth <= 0 && declaredHours <= 0) return;
 
       var idClean = String(emp.idNumber || '').trim();
       var isSAID = /^\d{13}$/.test(idClean);
@@ -542,7 +571,7 @@
         uifEmp.toFixed(2),
         uifEr.toFixed(2),
         totalUif.toFixed(2),
-        hRec.totalDec.toFixed(2)
+        Number(declaredHours).toFixed(2)
       ]);
     });
 
@@ -550,7 +579,7 @@
     downloadCSV(safeStore + '_uFiling_Bulk_' + ym + '.csv', headers, rows);
     renderExportPreview(
       'Department of Employment & Labour — uFiling Bulk Declaration (' + store.name + ')',
-      'Declaration Month: ' + ym + ' | Statutory Monthly Ceiling: R 17,712.00 | Leading Zeros Preserved',
+      'Declaration Month: ' + ym + ' (' + attributedWeeksCount + ' weekly runs ending in month) | Statutory Ceiling: R 17,712.00 | Leading Zeros Preserved',
       headers,
       rows
     );
@@ -570,7 +599,6 @@
     var wkData = HRPRegistersPayroll.computeWeeklyPayroll(HRPApp.state.activeWeekStart);
     var moData = HRPRegistersPayroll.computeMonthlyPayroll(HRPApp.state.activeMonth);
 
-    // Split weekly & monthly amounts into BOH (incl. Child Minders), FOH, and Managers
     var bohWeeklyWages = 0, bohLeave = 0, bohNightAllow = 0, bohIncentives = 0, bohUifEr = 0;
     var fohWeeklyWages = 0, fohLeave = 0, fohNightAllow = 0, fohIncentives = 0, fohUifEr = 0;
     var mgrWeeklyWages = 0, mgrWeeklyUifEr = 0;
@@ -595,7 +623,6 @@
       }
     });
 
-    // Monthly managers split by BOH / FOH / 48-52 Split
     var mgrMonthlyTotal = 0, mgrMonthlyBoh = 0, mgrMonthlyFoh = 0;
     var mgrMonthlyMeals = 0, mgrMonthlyIncentives = 0, mgrMonthlyUifEr = 0, mgrMonthlySdlEr = 0;
 
@@ -618,13 +645,6 @@
 
     var r2 = function (n) { return Number((Number(n) || 0).toFixed(2)); };
 
-    // Build rows with live Excel SUM formulas for subtotals and grand total
-    // Row indices (1-based Excel rows):
-    // Row 1: Title, Row 2: Subtitle, Row 3: Blank, Row 4: Table Headers
-    // Rows 5..8: BOH Section -> Row 9: BOH Subtotal =SUM(E5:E8)
-    // Rows 11..14: FOH Section -> Row 15: FOH Subtotal =SUM(E11:E14)
-    // Rows 17..20: Managers & Meals Section -> Row 21: Managers Subtotal =SUM(E17:E20)
-    // Row 23: Total P&L Wage & Statutory Expense =E9+E15+E21
     var aoa = [
       [store.name + ' — P&L Wage & Salary Journal Export'],
       ['Weekly Cycle: Mon ' + wkData.weekStart + ' to Sun ' + wkData.weekEnd + ' | Monthly Cycle: ' + moData.monthStr + ' (' + moData.payday.label + ')'],
@@ -700,7 +720,6 @@
     var safeStore = store.name.replace(/[^A-Za-z0-9]+/g, '_');
     XLSX.writeFile(wb, safeStore + '_PnL_Wage_Journal_' + wkData.weekStart + '.xlsx');
 
-    // Render preview table in UI
     var previewRows = aoa.slice(4).filter(function (r) { return r.length > 0; }).map(function (r) {
       var amtVal = (typeof r[4] === 'object' && r[4].f) ? 'Formula (' + r[4].f + ')' : HRPApp.formatCurrency(r[4]);
       return [r[0], r[1], r[2], r[3], amtVal];
@@ -769,7 +788,7 @@
       ]);
     });
 
-    var hLastDataRow = hAoa.length; // 1-based row index of last employee
+    var hLastDataRow = hAoa.length;
     if (hoursSheet.rows.length > 0) {
       hAoa.push([
         '', 'TOTALS', '', '', '', '', '', '', '', '', '',
@@ -991,6 +1010,8 @@
   };
 
   document.addEventListener('DOMContentLoaded', function () {
+    ensurePayslipPrintStyles();
+
     document.getElementById('btnPrintAllPayslips')?.addEventListener('click', openAllPayslipsForActiveSubtab);
     document.getElementById('btnClosePayslipModal')?.addEventListener('click', function () {
       document.getElementById('payslipPrintModal')?.classList.add('hidden');
