@@ -1,8 +1,8 @@
 /* ============================================================================
-   FILE 3 OF 6: pdf-extractor.js
+   FILE 3 OF 6 (UPDATED): pdf-extractor.js
    Pilot POS PDF & CSV Timesheet Ingestion, Coordinate Line Reconstruction,
-   Micro-Punch (<5m) Filter, Next-Day >01:00 AM NSO Void, Break Top-Up Engine,
-   & Night Shift (>18:00) Detection
+   Summary-Row NSO Guard, 2–4 Word Employee Name Matching, Micro-Punch (<5m)
+   Filter, Next-Day >01:00 AM NSO Void, Break Top-Up Engine, & Night Shift (>18:00)
    ============================================================================ */
 (function () {
   'use strict';
@@ -224,7 +224,7 @@
       auditNotes.push('BCEA Alert: > 11.00h shift');
     }
 
-    // Night shift / Taxi allowance rule (Confirmed Point 1):
+    // Night shift / Taxi allowance rule:
     // Any eligible staff member clocking out strictly after 18:00 (outMins > 1080) gets Night Shift Allowance
     var lastSeg = validSegments[validSegments.length - 1];
     var clockedOutAfter1800 = lastSeg.outMins > (18 * 60);
@@ -308,29 +308,59 @@
   }
 
   function isNoiseHeaderLine(lineText) {
-    var lower = lineText.toLowerCase();
-    if (!lower.trim()) return true;
-    var noisePhrases = [
+    var lower = lineText.toLowerCase().trim();
+    if (!lower) return true;
+
+    // Summary & total rows ALWAYS carry a single HH:MM duration (e.g. "Sub Total 09:30");
+    // filter them unconditionally so they never trigger false NSO single-timestamp flags.
+    var summaryTotalPhrases = [
+      'sub total',
+      'subtotal',
+      'grand total',
+      'report total',
+      'employee total',
+      'department total',
+      'total hours',
+      'total worked',
+      'total time'
+    ];
+    for (var s = 0; s < summaryTotalPhrases.length; s++) {
+      if (lower.indexOf(summaryTotalPhrases[s]) !== -1) {
+        return true;
+      }
+    }
+
+    // Header / metadata labels without punch timestamps
+    var headerNoisePhrases = [
       'timesheet listing',
       'employee name',
       'time in',
       'time out',
-      'total time',
       'printed on',
       'page ',
       'sabino canyon',
-      'grand total',
-      'sub total',
-      'report total',
       'department :',
       'job title'
     ];
-    for (var i = 0; i < noisePhrases.length; i++) {
-      if (lower.indexOf(noisePhrases[i]) !== -1 && !/\b\d{1,2}:\d{2}\b/.test(lower)) {
+    for (var i = 0; i < headerNoisePhrases.length; i++) {
+      if (lower.indexOf(headerNoisePhrases[i]) !== -1 && !/\b\d{1,2}:\d{2}\b/.test(lower)) {
         return true;
       }
     }
     return false;
+  }
+
+  function isLikelyEmployeeName(cleanedText) {
+    if (!cleanedText || cleanedText.length > 55) return false;
+    // Allow 2 to 4 name tokens (e.g. "Anicia September", "Jan van Wyk", "Pieter van der Merwe")
+    if (!/^[A-Za-z][A-Za-z'.,-]+(?:\s+[A-Za-z][A-Za-z'.,-]+){1,3}$/.test(cleanedText)) {
+      return false;
+    }
+    // Reject non-name report labels
+    if (/\b(?:total|summary|shift|break|date|time|hours|normal|overtime|sunday|holiday|report|page)\b/i.test(cleanedText)) {
+      return false;
+    }
+    return true;
   }
 
   function parsePilotLinesToBuckets(lines, defaultShiftDate) {
@@ -377,9 +407,9 @@
         .replace(/\s+/g, ' ')
         .trim();
 
-      // Detect Employee Header or Inline Employee + Punches: e.g. "10 Anicia September" or "8 - Busisiwe" or "Anicia September"
+      // Detect Employee Header or Inline Employee + Punches: e.g. "10 Anicia September" or "8 - Jan van Wyk"
       var empHeaderMatch = cleanedText.match(/^(\d{1,4})\s*[-–:]?\s*([A-Za-z][A-Za-z\s'.,-]{1,50})$/);
-      var pureNameMatch = !empHeaderMatch && /^[A-Za-z][A-Za-z'.,-]+\s+[A-Za-z][A-Za-z'.,-]+$/.test(cleanedText) && cleanedText.length <= 45;
+      var pureNameMatch = !empHeaderMatch && isLikelyEmployeeName(cleanedText);
 
       if (empHeaderMatch) {
         currentEmp = {
@@ -457,7 +487,7 @@
   // ==========================================================================
   function parseCSVTimesheet(csvText, defaultShiftDate) {
     var lines = String(csvText || '').split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
-    var pseudoLines = lines.map(function (l, idx) {
+    var pseudoLines = lines.map(function (l) {
       return { page: 1, text: l.split(',').map(function (c) { return c.replace(/^"|"$/g, '').trim(); }).join(' '), cells: [] };
     });
     return parsePilotLinesToBuckets(pseudoLines, defaultShiftDate);
