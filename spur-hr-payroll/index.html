@@ -3,425 +3,366 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hospitality HR &amp; Payroll Suite — Multi-Store</title>
+  <title>Hospitality HR &amp; Payroll Suite — Sabino Canyon Spur</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-  <style>
-    @media print {
-      body * { visibility: hidden; }
-      #payslipPrintArea, #payslipPrintArea * { visibility: visible; }
-      #payslipPrintArea {
-        position: absolute;
-        left: 0;
-        top: 0;
-        width: 100%;
-        padding: 0;
-        margin: 0;
-        background: #ffffff;
-      }
-      .no-print { display: none !important; }
-      .payslip-card {
-        page-break-inside: avoid;
-        break-inside: avoid;
-        border: 1px solid #334155 !important;
-        margin-bottom: 14px;
-      }
-    }
-    input[type="number"]::-webkit-inner-spin-button,
-    input[type="number"]::-webkit-outer-spin-button {
-      opacity: 1;
-    }
-    .tab-btn.active {
-      border-bottom: 3px solid #1e3a5f;
-      color: #0f172a;
-      font-weight: 700;
-      background-color: #f1f5f9;
-    }
-    .subtab-btn.active {
-      background-color: #1e3a5f;
-      color: #ffffff;
-    }
-    .table-sticky th {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-    }
-  </style>
 </head>
-<body class="bg-slate-100 text-slate-800 font-sans min-h-screen flex flex-col">
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
 
-  <!-- TOP HEADER & MULTI-STORE / CYCLE BAR -->
-  <header class="bg-slate-900 text-white shadow-md no-print">
-    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <!-- TOP APPLICATION HEADER -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="bg-sky-700 text-white font-bold px-2.5 py-1.5 rounded text-sm tracking-wide">
-          HR &amp; PAYROLL
+        <div class="w-9 h-9 rounded-lg bg-sky-600 flex items-center justify-center font-bold text-base tracking-tight">
+          HR
         </div>
         <div>
-          <h1 class="text-base sm:text-lg font-bold leading-tight">Hospitality Workforce &amp; Statutory Suite</h1>
-          <p id="cycleTypeBadge" class="text-xs text-slate-300">Weekly Cycle: Mon–Sun | Monthly Payday: Last Friday</p>
+          <h1 class="text-base sm:text-lg font-bold leading-tight">Hospitality HR &amp; Payroll Suite</h1>
+          <p class="text-[11px] text-slate-300">Pilot POS Timesheets &bull; BCEA / UIF &bull; SARS 2026/27 PAYE</p>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs sm:text-sm">
-        <!-- Store Switcher -->
-        <div class="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded border border-slate-700">
-          <label for="storeSelector" class="text-slate-400 font-medium">Entity:</label>
-          <select id="storeSelector" class="bg-slate-800 text-white font-semibold focus:outline-none">
-            <option value="spur_sabino">Sabino Canyon Spur</option>
-            <option value="kauai_store">Kauai (From 01 Mar)</option>
+      <!-- STORE SWITCHER & PERIOD CONTROLS -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div class="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-md px-2 py-1">
+          <label for="activeStoreSelect" class="text-slate-400 font-medium">Store:</label>
+          <select id="activeStoreSelect" class="bg-slate-800 text-white font-semibold focus:outline-none">
+            <option value="sabino_spur">Sabino Canyon Spur</option>
           </select>
+          <button type="button" id="btnAddStore" title="Add another restaurant store" class="ml-1 px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold">+ Store</button>
         </div>
 
-        <!-- Active Weekly Cycle (Mon - Sun) -->
-        <div class="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded border border-slate-700">
-          <label for="activeWeekStart" class="text-slate-400">Week Mon:</label>
-          <input type="date" id="activeWeekStart" value="2026-11-30" class="bg-slate-700 text-white px-1.5 py-0.5 rounded text-xs focus:outline-none" />
-          <span id="activeWeekEndLabel" class="text-sky-300 font-medium">→ Sun 06 Dec 2026</span>
+        <div class="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-md px-2 py-1">
+          <label for="activeWeekInput" class="text-slate-400 font-medium">Week (Mon):</label>
+          <input type="date" id="activeWeekInput" class="bg-slate-800 text-white font-mono focus:outline-none" />
         </div>
 
-        <!-- Active Monthly Cycle (Last Friday) -->
-        <div class="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1.5 rounded border border-slate-700">
-          <label for="activeMonthInput" class="text-slate-400">Month:</label>
-          <input type="month" id="activeMonthInput" value="2026-12" class="bg-slate-700 text-white px-1.5 py-0.5 rounded text-xs focus:outline-none" />
-          <span id="lastFridayLabel" class="text-emerald-300 font-medium">Payday: Fri 25 Dec</span>
+        <div class="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-md px-2 py-1">
+          <label for="activeMonthInput" class="text-slate-400 font-medium">Month:</label>
+          <input type="month" id="activeMonthInput" class="bg-slate-800 text-white font-mono focus:outline-none" />
         </div>
 
-        <!-- Compliance Badge -->
-        <button id="complianceAlertBadge" type="button" class="bg-amber-600 hover:bg-amber-500 text-white font-semibold px-2.5 py-1.5 rounded text-xs">
-          0 Compliance Alerts
-        </button>
-
-        <!-- JSON Backup / Restore -->
-        <button id="btnQuickBackup" type="button" class="bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1.5 rounded text-xs border border-slate-600">
-          Backup JSON
-        </button>
-        <button id="btnQuickRestore" type="button" class="bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1.5 rounded text-xs border border-slate-600">
-          Restore JSON
-        </button>
-        <input type="file" id="jsonRestoreInput" accept=".json" class="hidden" />
+        <div class="flex items-center gap-1">
+          <button type="button" id="btnExportJsonBackup" class="px-2.5 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">Backup JSON</button>
+          <button type="button" id="btnImportJsonBackup" class="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-semibold">Restore JSON</button>
+          <input type="file" id="jsonBackupFileInput" accept=".json,application/json" class="hidden" />
+        </div>
       </div>
     </div>
 
-    <!-- PRIMARY NAVIGATION TABS -->
-    <nav class="bg-white text-slate-600 border-b border-slate-300">
-      <div class="max-w-[1600px] mx-auto px-4 flex overflow-x-auto">
-        <button type="button" data-tab="panel-import" class="tab-btn active px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          1. Daily PDF Import
-        </button>
-        <button type="button" data-tab="panel-timesheet" class="tab-btn px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          2. Timesheet Ledger (Mon–Sun)
-        </button>
-        <button type="button" data-tab="panel-employees" class="tab-btn px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          3. Staff &amp; Rates Vault
-        </button>
-        <button type="button" data-tab="panel-registers" class="tab-btn px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          4. BCEA Registers &amp; Leave
-        </button>
-        <button type="button" data-tab="panel-payroll" class="tab-btn px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          5. Payroll &amp; Payslips
-        </button>
-        <button type="button" data-tab="panel-exports" class="tab-btn px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap transition">
-          6. Statutory &amp; P&amp;L Exports
-        </button>
+    <!-- 7-DAY LOCKED LEDGER STRIP -->
+    <div class="bg-slate-800 border-t border-slate-700">
+      <div class="max-w-7xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="text-slate-300 font-semibold">Active Week Ledger Status:</span>
+        <div id="lockedDaysStrip" class="flex flex-wrap items-center gap-1.5"></div>
       </div>
-    </nav>
+    </div>
   </header>
 
-  <!-- STATUS TOAST -->
-  <div id="globalToast" class="hidden fixed bottom-4 right-4 z-50 bg-slate-900 text-white text-xs sm:text-sm px-4 py-2.5 rounded shadow-lg border border-slate-700 no-print"></div>
+  <!-- COMPLIANCE ALERTS BANNER -->
+  <div id="complianceBanner" class="hidden max-w-7xl w-full mx-auto px-4 pt-3"></div>
 
-  <!-- MAIN WORKSPACE -->
-  <main class="max-w-[1600px] w-full mx-auto px-4 py-5 flex-1 no-print">
+  <!-- MAIN NAVIGATION TABS -->
+  <nav class="bg-white border-b border-slate-200 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 flex overflow-x-auto gap-1 py-2 text-xs sm:text-sm font-semibold">
+      <button type="button" data-tab-target="panel-import" class="navTabBtn px-3 py-2 rounded-md bg-sky-700 text-white whitespace-nowrap">
+        1. Daily POS Import
+      </button>
+      <button type="button" data-tab-target="panel-timesheet" class="navTabBtn px-3 py-2 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+        2. Weekly Timesheet
+      </button>
+      <button type="button" data-tab-target="panel-staff" class="navTabBtn px-3 py-2 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+        3. Staff &amp; Rates Vault
+      </button>
+      <button type="button" data-tab-target="panel-registers" class="navTabBtn px-3 py-2 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+        4. Registers &amp; Leave
+      </button>
+      <button type="button" data-tab-target="panel-payroll" class="navTabBtn px-3 py-2 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+        5. Wages &amp; Salaries
+      </button>
+      <button type="button" data-tab-target="panel-exports" class="navTabBtn px-3 py-2 rounded-md text-slate-700 hover:bg-slate-100 whitespace-nowrap">
+        6. Payslips &amp; Exports
+      </button>
+    </div>
+  </nav>
 
-    <!-- ===================================================================== -->
-    <!-- PANEL 1: DAILY PDF TIMESHEET IMPORT & RULE AUDIT                      -->
-    <!-- ===================================================================== -->
-    <section id="panel-import" class="tab-panel space-y-4">
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+  <!-- MAIN CONTENT WORKSPACE -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1 space-y-6">
+
+    <!-- ==================================================================== -->
+    <!-- PANEL 1: DAILY PILOT POS PDF / CSV IMPORT & LOCKING                   -->
+    <!-- ==================================================================== -->
+    <section id="panel-import" class="tabPanel space-y-4">
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h2 class="text-base font-bold text-slate-900">Daily POS Timesheet PDF Ingestion &amp; Rule Engine</h2>
-            <p class="text-xs text-slate-500">
-              Rules active: Next-day logout &gt; <strong>01:00 AM</strong> voids day to <strong>NSO</strong> | Punches &lt; <strong>5 min</strong> ignored |
-              Breaks: <strong>30 min</strong> required for 8–10h, <strong>60 min</strong> for &gt;10h (only shortfall deducted) | Clock-out &gt; <strong>18:00</strong> triggers R10 Night Shift / Taxi.
-            </p>
+            <h2 class="text-base font-bold text-slate-900">Pilot POS Timesheet PDF / CSV Import &amp; Daily Audit</h2>
+            <p class="text-xs text-slate-500">Drop single or all 7 daily Pilot POS PDFs at once. Punches &lt;5m ignored; post-midnight logouts &gt;01:00 AM void to NSO; clock-outs &gt;18:00 earn R10 Night Shift Allowance.</p>
           </div>
-          <div class="flex items-center gap-2">
-            <label for="importShiftDate" class="text-xs font-semibold text-slate-600">Target Shift Date:</label>
-            <input type="date" id="importShiftDate" value="2026-12-01" class="border border-slate-300 rounded px-2 py-1 text-xs" />
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <label for="importShiftDate" class="font-semibold text-slate-700">Preview Shift Date:</label>
+            <input type="date" id="importShiftDate" class="border border-slate-300 rounded px-2 py-1 font-mono bg-white" />
+            <span id="queuedDaysBadge" class="hidden px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-bold">
+              0 days queued
+            </span>
           </div>
         </div>
 
-        <!-- Dropzone -->
+        <!-- DROPZONE -->
         <div id="pdfDropZone" class="border-2 border-dashed border-sky-400 bg-sky-50/50 hover:bg-sky-50 rounded-lg p-5 text-center cursor-pointer transition">
-          <p class="text-sm font-semibold text-sky-900">Drop Pilot POS Timesheet Listing PDF(s) here or click to browse</p>
-          <p class="text-xs text-slate-500 mt-1">Supports single or multi-day PDF uploads. Auto-matches by Pilot Empl Number first, then Surname.</p>
-          <input type="file" id="pdfFileInput" accept=".pdf,.csv" multiple class="hidden" />
+          <input type="file" id="pdfFileInput" accept=".pdf,.csv,application/pdf,text/csv" multiple class="hidden" />
+          <p class="text-sm font-bold text-sky-900">Click to select or drag &amp; drop Pilot POS Timesheet PDF(s) or CSV(s) here</p>
+          <p class="text-xs text-slate-600 mt-1">Supports batch multi-file selection (all 7 days at once) or multi-day combined PDFs.</p>
         </div>
 
-        <!-- Locked Days Strip for Active Week -->
-        <div class="mt-3 pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1.5 text-xs">
-            <span class="font-semibold text-slate-600 mr-1">Active Week Days:</span>
-            <div id="lockedDaysChips" class="flex flex-wrap gap-1.5">
-              <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-500">Load store data to view locked days</span>
-            </div>
+        <!-- KPI SUMMARY BAR -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <div class="bg-slate-50 border border-slate-200 rounded p-2.5">
+            <span class="text-slate-500 block">Extracted Staff</span>
+            <strong id="statExtractedCount" class="text-base font-mono text-slate-900">0</strong>
           </div>
-          <div class="flex items-center gap-2">
-            <button id="btnDiscardPreview" type="button" class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded">
-              Clear Preview
-            </button>
-            <button id="btnCommitDay" type="button" class="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded shadow-sm">
+          <div class="bg-rose-50 border border-rose-200 rounded p-2.5">
+            <span class="text-rose-700 block">NSO / Voided Shifts</span>
+            <strong id="statNsoCount" class="text-base font-mono text-rose-800">0</strong>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 rounded p-2.5">
+            <span class="text-amber-800 block">Break Shortfalls</span>
+            <strong id="statBreakDedCount" class="text-base font-mono text-amber-900">0</strong>
+          </div>
+          <div class="bg-sky-50 border border-sky-200 rounded p-2.5">
+            <span class="text-sky-800 block">Night Shifts (&gt;18:00)</span>
+            <strong id="statLateCount" class="text-base font-mono text-sky-900">0</strong>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded p-2.5">
+            <span class="text-emerald-800 block">Payable Decimal Hrs</span>
+            <strong id="statPayableDec" class="text-base font-mono text-emerald-900">0.00</strong>
+          </div>
+        </div>
+
+        <!-- LOCK / CLEAR ACTION BAR -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="btnCommitDay" class="px-3.5 py-2 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm">
               Approve &amp; Lock Day to Ledger
             </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Audit Summary KPIs -->
-      <div id="importStatsBar" class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Extracted Staff</div>
-          <div id="statExtractedCount" class="text-lg font-bold text-slate-900">0</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">NSO / NSI Flags</div>
-          <div id="statNsoCount" class="text-lg font-bold text-rose-600">0</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Break Deductions</div>
-          <div id="statBreakDedCount" class="text-lg font-bold text-amber-600">0</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Night Shift (&gt;18:00)</div>
-          <div id="statLateCount" class="text-lg font-bold text-sky-700">0</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Total Payable Hrs (Dec)</div>
-          <div id="statPayableDec" class="text-lg font-bold text-emerald-700">0.00</div>
-        </div>
-      </div>
-
-      <!-- Side-by-Side Audit Preview Table -->
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs table-sticky">
-          <thead class="bg-slate-800 text-white">
-            <tr>
-              <th class="p-2.5">Pilot #</th>
-              <th class="p-2.5">PDF Name</th>
-              <th class="p-2.5">Matched Employee</th>
-              <th class="p-2.5">Valid Punches</th>
-              <th class="p-2.5 text-right">Raw Work</th>
-              <th class="p-2.5 text-right">Clocked Break</th>
-              <th class="p-2.5 text-right">Break Ded.</th>
-              <th class="p-2.5 text-right">Final (HH:MM)</th>
-              <th class="p-2.5 text-right">Final (Dec)</th>
-              <th class="p-2.5 text-center">Taxi (&gt;18:00)</th>
-              <th class="p-2.5">Rule Audit / Flags</th>
-              <th class="p-2.5">Manual Override</th>
-            </tr>
-          </thead>
-          <tbody id="pdfPreviewTableBody" class="divide-y divide-slate-200">
-            <tr>
-              <td colspan="12" class="p-6 text-center text-slate-400">
-                No PDF parsed yet. Drop a daily Pilot POS Timesheet Listing PDF above to inspect automated calculations.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ===================================================================== -->
-    <!-- PANEL 2: WEEKLY TIMESHEET LEDGER (MON - SUN)                          -->
-    <!-- ===================================================================== -->
-    <section id="panel-timesheet" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="text" id="tsSearchInput" placeholder="Filter staff name or ID..." class="border border-slate-300 rounded px-2.5 py-1.5 text-xs w-52" />
-          <select id="tsDeptFilter" class="border border-slate-300 rounded px-2.5 py-1.5 text-xs">
-            <option value="ALL">All Departments</option>
-            <option value="BOH">BOH (Incl. Child Minders)</option>
-            <option value="FOH">FOH</option>
-            <option value="MANAGER">Managers</option>
-          </select>
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="text-xs text-slate-500">BCEA Caps: <strong>9.00h/day</strong> &amp; <strong>45.00h/wk</strong> ordinary | &gt;11h/day or &gt;55h/wk flagged</span>
-          <button id="btnExportHoursSheet" type="button" class="bg-sky-800 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded">
-            Export Hours Sheet (.xlsx)
-          </button>
-        </div>
-      </div>
-
-      <!-- Weekly Hours KPI Strip -->
-      <div id="timesheetSummaryCards" class="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Actual Hours (HH:MM)</div>
-          <div id="tsTotalActual" class="text-base font-bold text-slate-900">0:00</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Mon–Sat Ordinary (Dec)</div>
-          <div id="tsTotalNormal" class="text-base font-bold text-slate-900">0.00</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Sunday 1.5x (Dec)</div>
-          <div id="tsTotalSunday" class="text-base font-bold text-sky-700">0.00</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Overtime 1.5x (Dec)</div>
-          <div id="tsTotalOvertime" class="text-base font-bold text-amber-700">0.00</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Public Holiday 2.0x</div>
-          <div id="tsTotalPH" class="text-base font-bold text-purple-700">0.00</div>
-        </div>
-        <div class="bg-white p-3 rounded border border-slate-200">
-          <div class="text-slate-500">Night Shift / Taxi Total</div>
-          <div id="tsTotalTaxi" class="text-base font-bold text-emerald-700">R 0.00</div>
-        </div>
-      </div>
-
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs table-sticky">
-          <thead class="bg-slate-800 text-white">
-            <tr id="tsWeekHeaderRow">
-              <th class="p-2">Employee</th>
-              <th class="p-2">ID / Passport</th>
-              <th class="p-2 text-center">Mon</th>
-              <th class="p-2 text-center">Tue</th>
-              <th class="p-2 text-center">Wed</th>
-              <th class="p-2 text-center">Thu</th>
-              <th class="p-2 text-center">Fri</th>
-              <th class="p-2 text-center">Sat</th>
-              <th class="p-2 text-center">Sun</th>
-              <th class="p-2 text-right bg-slate-700">Normal (≤45)</th>
-              <th class="p-2 text-right bg-slate-700">Sun (1.5x)</th>
-              <th class="p-2 text-right bg-slate-700">OT (1.5x)</th>
-              <th class="p-2 text-right bg-slate-700">PH (2.0x)</th>
-              <th class="p-2 text-right bg-slate-900">Actual</th>
-              <th class="p-2 text-center">Late Days</th>
-              <th class="p-2 text-right">Taxi (R)</th>
-            </tr>
-          </thead>
-          <tbody id="timesheetTableBody" class="divide-y divide-slate-200"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ===================================================================== -->
-    <!-- PANEL 3: EMPLOYEE MASTER & RATES VAULT                                -->
-    <!-- ===================================================================== -->
-    <section id="panel-employees" class="tab-panel hidden space-y-4">
-      <div id="permitWarningBanner" class="hidden bg-rose-50 border border-rose-300 text-rose-900 rounded-lg p-3 text-xs"></div>
-
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="text" id="empSearchInput" placeholder="Search name, Pilot #, or ID..." class="border border-slate-300 rounded px-2.5 py-1.5 text-xs w-56" />
-          <select id="empStatusFilter" class="border border-slate-300 rounded px-2.5 py-1.5 text-xs">
-            <option value="ACTIVE">Active Staff Only</option>
-            <option value="ALL">All Staff (Incl. Resigned)</option>
-            <option value="EXPIRING">Expiring Permits / Waivers</option>
-          </select>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btnLoadSpurSample" type="button" class="bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold px-3 py-1.5 rounded">
-            Load Sabino Canyon Spur Roster
-          </button>
-          <button id="btnAddEmployee" type="button" class="bg-sky-800 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded">
-            + Add Employee
-          </button>
-        </div>
-      </div>
-
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs table-sticky">
-          <thead class="bg-slate-800 text-white">
-            <tr>
-              <th class="p-2.5">Pilot #</th>
-              <th class="p-2.5">Full Legal Name</th>
-              <th class="p-2.5">PDF Alias / Surname</th>
-              <th class="p-2.5">SA ID / Passport</th>
-              <th class="p-2.5">Permit / Waiver Expiry</th>
-              <th class="p-2.5">Start Date</th>
-              <th class="p-2.5">Job Title</th>
-              <th class="p-2.5">P&amp;L Dept</th>
-              <th class="p-2.5">Pay Structure</th>
-              <th class="p-2.5 text-right">Rate / Salary</th>
-              <th class="p-2.5 text-center">Taxi (&gt;18:00)</th>
-              <th class="p-2.5 text-center">Status</th>
-              <th class="p-2.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="employeeTableBody" class="divide-y divide-slate-200"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ===================================================================== -->
-    <!-- PANEL 4: BCEA DEDUCTION REGISTERS, ADVANCES & LEAVE TRACKER           -->
-    <!-- ===================================================================== -->
-    <section id="panel-registers" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-3 flex flex-wrap gap-2">
-        <button type="button" data-subtab="reg-breakage" class="subtab-btn active px-3 py-1.5 rounded text-xs font-semibold">
-          Breakage &amp; Shortage Register (BCEA 25% Cap)
-        </button>
-        <button type="button" data-subtab="reg-uniform" class="subtab-btn px-3 py-1.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
-          Uniform Issue &amp; Deduction Register
-        </button>
-        <button type="button" data-subtab="reg-loans" class="subtab-btn px-3 py-1.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
-          Upfront Advances &amp; Loans Ledger
-        </button>
-        <button type="button" data-subtab="reg-leave" class="subtab-btn px-3 py-1.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
-          Leave Tracker (Annual / Sick / Fam Resp)
-        </button>
-      </div>
-
-      <!-- Subtab A: Breakage & Shortage -->
-      <div id="reg-breakage" class="subtab-panel bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
-        <div class="border-b border-slate-200 pb-3">
-          <h3 class="text-sm font-bold text-slate-900">BCEA Section 34 Breakage &amp; Cash Shortage Register</h3>
-          <p class="text-xs text-slate-500">Requires signed employee acknowledgment &amp; investigation. Deductions are automatically capped at <strong>25% of net pay</strong> per pay period.</p>
-        </div>
-        <form id="breakageForm" class="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Employee</label>
-            <select id="brkEmpSelect" required class="w-full border border-slate-300 rounded px-2 py-1.5"></select>
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Incident Date</label>
-            <input type="date" id="brkDate" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Item / Reason</label>
-            <input type="text" id="brkItem" placeholder="e.g. Beer Glass / Dessert Plate" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Amount (R)</label>
-            <input type="number" id="brkAmount" step="0.01" min="0.01" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div class="flex items-center gap-2 pb-1.5">
-            <input type="checkbox" id="brkConsentSigned" required class="h-4 w-4 text-sky-700" />
-            <label for="brkConsentSigned" class="font-semibold text-slate-700">Written Consent Signed</label>
-          </div>
-          <div>
-            <button type="submit" class="w-full bg-sky-800 hover:bg-sky-700 text-white font-semibold py-1.5 px-3 rounded">
-              Log Breakage
+            <button type="button" id="btnCommitAllDays" class="px-3.5 py-2 rounded-md bg-sky-700 hover:bg-sky-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm">
+              Lock All Extracted Days
+            </button>
+            <button type="button" id="btnDiscardPreview" class="px-3 py-2 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold">
+              Clear Day Preview
             </button>
           </div>
+          <span class="text-[11px] text-slate-500">Tip: Review NSO rows first, or click <strong>Lock All Extracted Days</strong> to commit every uploaded day in one step.</span>
+        </div>
+
+        <!-- PREVIEW TABLE -->
+        <div class="overflow-x-auto border border-slate-200 rounded-md">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-800 text-white">
+              <tr>
+                <th class="p-2">Pilot #</th>
+                <th class="p-2">PDF Name</th>
+                <th class="p-2">Matched Staff Profile</th>
+                <th class="p-2">Clock Punches</th>
+                <th class="p-2 text-right">Raw</th>
+                <th class="p-2 text-right">Break</th>
+                <th class="p-2 text-right">Ded.</th>
+                <th class="p-2 text-right">Final (HH:MM)</th>
+                <th class="p-2 text-right">Decimal</th>
+                <th class="p-2 text-center">Taxi R10</th>
+                <th class="p-2">Audit Notes</th>
+                <th class="p-2">Override</th>
+              </tr>
+            </thead>
+            <tbody id="pdfPreviewTableBody" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- PANEL 2: WEEKLY TIMESHEET (MON - SUN)                                 -->
+    <!-- ==================================================================== -->
+    <section id="panel-timesheet" class="tabPanel hidden space-y-4">
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Weekly Timesheet Rollup (Monday – Sunday)</h2>
+            <p class="text-xs text-slate-500">BCEA rules: Ordinary hours capped at 9.00h/day &amp; 45.00h/week; Sunday 1.5x, Overtime 1.5x, and Public Holiday 2.0x separated automatically.</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <button type="button" id="btnRecalcWeeklyHours" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold">Refresh Sheet</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-md">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead id="weeklyTimesheetHeadRow" class="bg-slate-800 text-white">
+              <tr>
+                <th class="p-2">Employee</th>
+                <th class="p-2">Dept</th>
+                <th class="p-2 text-center">Mon</th>
+                <th class="p-2 text-center">Tue</th>
+                <th class="p-2 text-center">Wed</th>
+                <th class="p-2 text-center">Thu</th>
+                <th class="p-2 text-center">Fri</th>
+                <th class="p-2 text-center">Sat</th>
+                <th class="p-2 text-center">Sun</th>
+                <th class="p-2 text-right">Normal</th>
+                <th class="p-2 text-right">Sun 1.5x</th>
+                <th class="p-2 text-right">OT 1.5x</th>
+                <th class="p-2 text-right">PH 2.0x</th>
+                <th class="p-2 text-right">Actual</th>
+                <th class="p-2 text-right">Taxi (R)</th>
+              </tr>
+            </thead>
+            <tbody id="weeklyTimesheetTableBody" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- PANEL 3: STAFF & RATES VAULT                                          -->
+    <!-- ==================================================================== -->
+    <section id="panel-staff" class="tabPanel hidden space-y-4">
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
+        <div class="border-b border-slate-200 pb-3">
+          <h2 class="text-base font-bold text-slate-900">Staff &amp; Rates Vault</h2>
+          <p class="text-xs text-slate-500">Manage Pilot POS employee numbers, 13-digit SA IDs (used for 2026/27 PAYE age rebates &amp; uFiling DOB), departments, and pay structures.</p>
+        </div>
+
+        <form id="staffForm" class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 bg-slate-50 p-3 rounded-md border border-slate-200 text-xs">
+          <input type="hidden" id="empEditId" />
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Pilot #</label>
+            <input type="text" id="empPilotNum" placeholder="e.g. 14" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block font-semibold text-slate-700 mb-1">Full Name *</label>
+            <input type="text" id="empFullName" required placeholder="First Name &amp; Surname" class="w-full border border-slate-300 rounded px-2 py-1.5" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">SA ID / Passport *</label>
+            <input type="text" id="empIdNumber" required placeholder="13-digit ID or Passport" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Job Title *</label>
+            <input type="text" id="empJobTitle" required placeholder="e.g. Griller / Waiter" class="w-full border border-slate-300 rounded px-2 py-1.5" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Department</label>
+            <select id="empDept" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white">
+              <option value="BOH">BOH (Kitchen)</option>
+              <option value="FOH">FOH (Floor / Bar)</option>
+              <option value="CHILD_MINDER">Child Minder (BOH P&amp;L)</option>
+              <option value="MANAGER_BOH">Manager (BOH)</option>
+              <option value="MANAGER_FOH">Manager (FOH)</option>
+              <option value="MANAGER_SPLIT">Manager (48/52 Split)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Pay Type</label>
+            <select id="empPayType" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white">
+              <option value="WEEKLY_HOURLY">Weekly Hourly</option>
+              <option value="WEEKLY_FIXED">Weekly Fixed</option>
+              <option value="MONTHLY_SALARY">Monthly Salary</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Rate / Salary (R) *</label>
+            <input type="number" step="0.01" id="empRate" required placeholder="0.00" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Monthly Meals (R)</label>
+            <input type="number" step="0.01" id="empMonthlyMeal" value="0" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Start Date</label>
+            <input type="date" id="empStartDate" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Status</label>
+            <select id="empStatus" class="w-full border border-slate-300 rounded px-2 py-1.5 bg-white">
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="RESIGNED">RESIGNED</option>
+            </select>
+          </div>
+          <div class="flex items-end gap-2">
+            <label class="flex items-center gap-1.5 text-slate-700 font-semibold pb-1.5">
+              <input type="checkbox" id="empTaxiEligible" checked class="h-4 w-4 text-sky-700" />
+              Night Taxi (&gt;18:00)
+            </label>
+          </div>
+          <div class="sm:col-span-3 lg:col-span-6 flex items-center gap-2 pt-1">
+            <button type="submit" class="px-4 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold">Save Employee</button>
+            <button type="button" id="btnResetStaffForm" class="px-3 py-1.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold">Clear Form</button>
+          </div>
         </form>
-        <div class="overflow-x-auto">
+
+        <div class="overflow-x-auto border border-slate-200 rounded-md">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-800 text-white">
+              <tr>
+                <th class="p-2">Pilot #</th>
+                <th class="p-2">Employee</th>
+                <th class="p-2">ID / Passport</th>
+                <th class="p-2">Job Title</th>
+                <th class="p-2">Dept</th>
+                <th class="p-2">Pay Type</th>
+                <th class="p-2 text-right">Rate / Salary</th>
+                <th class="p-2 text-right">Meals</th>
+                <th class="p-2 text-center">Taxi</th>
+                <th class="p-2 text-center">Status</th>
+                <th class="p-2 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="staffTableBody" class="divide-y divide-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================================================================== -->
+    <!-- PANEL 4: BCEA BREAKAGE, UNIFORMS, LOANS & LEAVE REGISTERS             -->
+    <!-- ==================================================================== -->
+    <section id="panel-registers" class="tabPanel hidden space-y-5">
+      <!-- Breakage & Shortage Register -->
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Breakage &amp; Cash Shortage Register (BCEA Section 34 — 25% Net Pay Cap)</h3>
+          <p class="text-xs text-slate-500">Requires signed employee acknowledgment. Deductions are automatically capped at 25% of weekly net pay.</p>
+        </div>
+        <form id="breakageForm" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded border border-slate-200 text-xs">
+          <select id="brkEmpSelect" required class="border border-slate-300 rounded px-2 py-1.5 bg-white sm:col-span-2"></select>
+          <input type="date" id="brkDate" required class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <input type="text" id="brkItem" required placeholder="Item / Till Shortage Reason" class="border border-slate-300 rounded px-2 py-1.5" />
+          <input type="number" step="0.01" id="brkAmount" required placeholder="Amount (R)" class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <div class="flex items-center justify-between gap-2">
+            <label class="flex items-center gap-1 font-semibold text-slate-700">
+              <input type="checkbox" id="brkConsentSigned" required class="h-4 w-4" /> Signed
+            </label>
+            <button type="submit" class="px-3 py-1.5 rounded bg-rose-700 hover:bg-rose-600 text-white font-bold">Add</button>
+          </div>
+        </form>
+        <div class="overflow-x-auto border border-slate-200 rounded">
           <table class="w-full text-left border-collapse text-xs">
             <thead class="bg-slate-800 text-white">
               <tr>
                 <th class="p-2">Date</th>
-                <th class="p-2">Week Mon</th>
+                <th class="p-2">Pay Week</th>
                 <th class="p-2">Employee</th>
-                <th class="p-2">Reason / Item</th>
-                <th class="p-2 text-right">Amount (R)</th>
-                <th class="p-2 text-center">Signed Consent</th>
+                <th class="p-2">Description</th>
+                <th class="p-2 text-right">Amount</th>
+                <th class="p-2 text-center">BCEA Consent</th>
                 <th class="p-2 text-right">Action</th>
               </tr>
             </thead>
@@ -430,40 +371,23 @@
         </div>
       </div>
 
-      <!-- Subtab B: Uniform Register -->
-      <div id="reg-uniform" class="subtab-panel hidden bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
-        <div class="border-b border-slate-200 pb-3">
+      <!-- Uniform Issue & Installment Register -->
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-3">
+        <div>
           <h3 class="text-sm font-bold text-slate-900">Uniform Issue &amp; Installment Register</h3>
-          <p class="text-xs text-slate-500">Tracks issued uniforms, return-on-termination terms, and weekly deduction installments within BCEA limits.</p>
+          <p class="text-xs text-slate-500">Automatically deducts scheduled weekly installments from issue date until paid off.</p>
         </div>
-        <form id="uniformForm" class="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Employee</label>
-            <select id="uniEmpSelect" required class="w-full border border-slate-300 rounded px-2 py-1.5"></select>
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Issue Date</label>
-            <input type="date" id="uniDate" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Uniform Items</label>
-            <input type="text" id="uniItems" placeholder="e.g. 2x Spur Shirts, 1x Apron" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Total Cost (R)</label>
-            <input type="number" id="uniTotalCost" step="0.01" min="0" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Weekly Deduction (R)</label>
-            <input type="number" id="uniWeeklyInstallment" step="0.01" min="0" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <button type="submit" class="w-full bg-sky-800 hover:bg-sky-700 text-white font-semibold py-1.5 px-3 rounded">
-              Issue Uniform
-            </button>
+        <form id="uniformForm" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded border border-slate-200 text-xs">
+          <select id="uniEmpSelect" required class="border border-slate-300 rounded px-2 py-1.5 bg-white sm:col-span-2"></select>
+          <input type="date" id="uniDate" required class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <input type="text" id="uniItems" required placeholder="Uniform Items Issued" class="border border-slate-300 rounded px-2 py-1.5" />
+          <input type="number" step="0.01" id="uniTotalCost" required placeholder="Total Cost (R)" class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <div class="flex items-center gap-2">
+            <input type="number" step="0.01" id="uniWeeklyInstallment" required placeholder="Wk Inst (R)" class="w-full border border-slate-300 rounded px-2 py-1.5 font-mono" />
+            <button type="submit" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold">Issue</button>
           </div>
         </form>
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto border border-slate-200 rounded">
           <table class="w-full text-left border-collapse text-xs">
             <thead class="bg-slate-800 text-white">
               <tr>
@@ -471,9 +395,9 @@
                 <th class="p-2">Employee</th>
                 <th class="p-2">Items Issued</th>
                 <th class="p-2 text-right">Total Cost</th>
-                <th class="p-2 text-right">Weekly Ded.</th>
-                <th class="p-2 text-right">Balance Due</th>
-                <th class="p-2 text-right">Action</th>
+                <th class="p-2 text-right">Weekly Inst.</th>
+                <th class="p-2 text-right">Remaining</th>
+                <th class="p-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody id="uniformTableBody" class="divide-y divide-slate-200"></tbody>
@@ -481,51 +405,34 @@
         </div>
       </div>
 
-      <!-- Subtab C: Upfront Advances & Loans -->
-      <div id="reg-loans" class="subtab-panel hidden bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
-        <div class="border-b border-slate-200 pb-3">
-          <h3 class="text-sm font-bold text-slate-900">Staff Advances &amp; Upfront Payments Ledger</h3>
-          <p class="text-xs text-slate-500">Automatically deducts scheduled installments each pay run and tracks progress (e.g., 1/4, 2/4) until settled.</p>
+      <!-- Staff Advances & Loans Register -->
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Upfront Staff Advances &amp; Loans Ledger</h3>
+          <p class="text-xs text-slate-500">Tracks period-accurate weekly or monthly loan installments with automatic settlement tracking.</p>
         </div>
-        <form id="loanForm" class="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Employee</label>
-            <select id="loanEmpSelect" required class="w-full border border-slate-300 rounded px-2 py-1.5"></select>
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Advance Date</label>
-            <input type="date" id="loanDate" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Total Loan (R)</label>
-            <input type="number" id="loanTotalAmount" step="0.01" min="1" placeholder="3500" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Installment / Run (R)</label>
-            <input type="number" id="loanInstallmentAmt" step="0.01" min="1" placeholder="1000" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Note / Reference</label>
-            <input type="text" id="loanReason" placeholder="e.g. Borrowed R3500 (4 runs)" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <button type="submit" class="w-full bg-sky-800 hover:bg-sky-700 text-white font-semibold py-1.5 px-3 rounded">
-              Add Advance
-            </button>
+        <form id="loanForm" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded border border-slate-200 text-xs">
+          <select id="loanEmpSelect" required class="border border-slate-300 rounded px-2 py-1.5 bg-white sm:col-span-2"></select>
+          <input type="date" id="loanDate" required class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <input type="number" step="0.01" id="loanTotalAmount" required placeholder="Loan Total (R)" class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <input type="number" step="0.01" id="loanInstallmentAmt" required placeholder="Installment (R)" class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <div class="flex items-center gap-2">
+            <input type="text" id="loanReason" required placeholder="Reason" class="w-full border border-slate-300 rounded px-2 py-1.5" />
+            <button type="submit" class="px-3 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold">Add</button>
           </div>
         </form>
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto border border-slate-200 rounded">
           <table class="w-full text-left border-collapse text-xs">
             <thead class="bg-slate-800 text-white">
               <tr>
-                <th class="p-2">Date</th>
+                <th class="p-2">Loan Date</th>
                 <th class="p-2">Employee</th>
-                <th class="p-2">Reference</th>
-                <th class="p-2 text-right">Original Loan</th>
-                <th class="p-2 text-right">Per Run</th>
-                <th class="p-2 text-center">Installment</th>
-                <th class="p-2 text-right">Remaining</th>
-                <th class="p-2 text-right">Action</th>
+                <th class="p-2">Reason</th>
+                <th class="p-2 text-right">Total Loan</th>
+                <th class="p-2 text-right">Installment</th>
+                <th class="p-2 text-center">Progress</th>
+                <th class="p-2 text-right">Balance</th>
+                <th class="p-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody id="loansTableBody" class="divide-y divide-slate-200"></tbody>
@@ -533,53 +440,36 @@
         </div>
       </div>
 
-      <!-- Subtab D: Leave Tracker -->
-      <div id="reg-leave" class="subtab-panel hidden bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
-        <div class="border-b border-slate-200 pb-3">
-          <h3 class="text-sm font-bold text-slate-900">Paid Leave Tracker (Annual, Sick &amp; Family Responsibility)</h3>
-          <p class="text-xs text-slate-500">Multiplies approved leave hours by the employee's actual hourly rate (or pro-rata rate) and feeds directly into the active pay run.</p>
+      <!-- Paid Leave Tracker -->
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Paid Leave Tracker (Annual / Sick / Family Responsibility)</h3>
+          <p class="text-xs text-slate-500">Adds paid leave hours into the active week's gross remuneration and UIF base.</p>
         </div>
-        <form id="leaveForm" class="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs items-end">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Employee</label>
-            <select id="lvEmpSelect" required class="w-full border border-slate-300 rounded px-2 py-1.5"></select>
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Leave Type</label>
-            <select id="lvType" class="w-full border border-slate-300 rounded px-2 py-1.5">
-              <option value="ANNUAL">Annual Leave</option>
-              <option value="SICK">Sick Leave</option>
-              <option value="FAM_RESP">Family Responsibility</option>
-            </select>
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Dates Label</label>
-            <input type="text" id="lvDateRange" placeholder="e.g. 05 - 06/12/26" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Paid Hours</label>
-            <input type="number" id="lvHours" step="0.5" min="0.5" placeholder="14" required class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Notes</label>
-            <input type="text" id="lvNotes" placeholder="Doctor's note / Approved" class="w-full border border-slate-300 rounded px-2 py-1.5" />
-          </div>
-          <div>
-            <button type="submit" class="w-full bg-sky-800 hover:bg-sky-700 text-white font-semibold py-1.5 px-3 rounded">
-              Record Leave
-            </button>
+        <form id="leaveForm" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-slate-50 p-3 rounded border border-slate-200 text-xs">
+          <select id="lvEmpSelect" required class="border border-slate-300 rounded px-2 py-1.5 bg-white sm:col-span-2"></select>
+          <select id="lvType" class="border border-slate-300 rounded px-2 py-1.5 bg-white">
+            <option value="ANNUAL">Annual Leave</option>
+            <option value="SICK">Sick Leave</option>
+            <option value="FAM_RESP">Family Responsibility</option>
+          </select>
+          <input type="text" id="lvDateRange" required placeholder="e.g. 03–04 Dec 2026" class="border border-slate-300 rounded px-2 py-1.5" />
+          <input type="number" step="0.25" id="lvHours" required placeholder="Paid Hours" class="border border-slate-300 rounded px-2 py-1.5 font-mono" />
+          <div class="flex items-center gap-2">
+            <input type="text" id="lvNotes" placeholder="Notes" class="w-full border border-slate-300 rounded px-2 py-1.5" />
+            <button type="submit" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold">Log</button>
           </div>
         </form>
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto border border-slate-200 rounded">
           <table class="w-full text-left border-collapse text-xs">
             <thead class="bg-slate-800 text-white">
               <tr>
-                <th class="p-2">Week Mon</th>
+                <th class="p-2">Pay Week</th>
                 <th class="p-2">Employee</th>
-                <th class="p-2">Type</th>
+                <th class="p-2">Leave Type</th>
                 <th class="p-2">Dates</th>
                 <th class="p-2 text-right">Hours</th>
-                <th class="p-2 text-right">Leave Pay (R)</th>
+                <th class="p-2 text-right">Leave Pay</th>
                 <th class="p-2">Notes</th>
                 <th class="p-2 text-right">Action</th>
               </tr>
@@ -590,337 +480,231 @@
       </div>
     </section>
 
-    <!-- ===================================================================== -->
-    <!-- PANEL 5: PAYROLL RUNS (WEEKLY & MONTHLY) + PRINTABLE PAYSLIPS         -->
-    <!-- ===================================================================== -->
-    <section id="panel-payroll" class="tab-panel hidden space-y-4">
-      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex gap-2">
-          <button type="button" data-subtab="pay-weekly" class="subtab-btn active px-3.5 py-1.5 rounded text-xs font-semibold">
-            Weekly Wages Run (Mon–Sun)
-          </button>
-          <button type="button" data-subtab="pay-monthly" class="subtab-btn px-3.5 py-1.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
-            Monthly Salaries Run (Last Friday)
-          </button>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <button id="btnRecalcPayroll" type="button" class="bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold px-3 py-1.5 rounded">
-            Recalculate from Ledger
-          </button>
-          <button id="btnPrintAllPayslips" type="button" class="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded">
-            Print / PDF All Payslips
-          </button>
-        </div>
-      </div>
-
-      <!-- Weekly Wages Subtab -->
-      <div id="pay-weekly" class="subtab-panel space-y-4">
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-x-auto">
-          <table class="w-full text-left border-collapse text-xs table-sticky">
-            <thead class="bg-slate-800 text-white">
-              <tr>
-                <th class="p-2">Employee</th>
-                <th class="p-2">Job Title</th>
-                <th class="p-2 text-right">Rate</th>
-                <th class="p-2 text-right">Norm</th>
-                <th class="p-2 text-right">Sun</th>
-                <th class="p-2 text-right">OT</th>
-                <th class="p-2 text-right">PH</th>
-                <th class="p-2 text-right">Leave (R)</th>
-                <th class="p-2 text-right">Night Allow.</th>
-                <th class="p-2 text-right">Incentive</th>
-                <th class="p-2 text-right bg-slate-700">Gross (UIF Base)</th>
-                <th class="p-2 text-right text-rose-200">UIF 1%</th>
-                <th class="p-2 text-right text-rose-200">Taxi Ded.</th>
-                <th class="p-2 text-right text-rose-200">Breakage/Uni</th>
-                <th class="p-2 text-right text-rose-200">Loan Ded.</th>
-                <th class="p-2 text-right bg-slate-900">Net EFT</th>
-                <th class="p-2 text-center">Slip</th>
-              </tr>
-            </thead>
-            <tbody id="weeklyPayrollTableBody" class="divide-y divide-slate-200"></tbody>
-          </table>
+    <!-- ==================================================================== -->
+    <!-- PANEL 5: WEEKLY WAGES & MONTHLY SALARIES ENGINE                       -->
+    <!-- ==================================================================== -->
+    <section id="panel-payroll" class="tabPanel hidden space-y-4">
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div class="flex items-center gap-2 text-xs font-bold">
+            <button type="button" data-pay-subtab="pay-weekly" class="paySubtabBtn px-3 py-1.5 rounded bg-sky-700 text-white">
+              Weekly Wages Run (Mon–Sun)
+            </button>
+            <button type="button" data-pay-subtab="pay-monthly" class="paySubtabBtn px-3 py-1.5 rounded bg-slate-200 text-slate-800">
+              Monthly Salaries (Last Friday — SARS 2026/27 PAYE)
+            </button>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <button type="button" id="btnPrintAllPayslips" class="px-3 py-1.5 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold">
+              Print / PDF All Payslips
+            </button>
+            <button type="button" id="btnRecalcPayroll" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">
+              Recalculate
+            </button>
+          </div>
         </div>
 
-        <!-- Boss Weekly Summary & 10% Cash Draw Box -->
-        <div id="bossCashFooterBox" class="bg-slate-900 text-white rounded-lg p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div class="space-y-1 border-b md:border-b-0 md:border-r border-slate-700 pb-3 md:pb-0 md:pr-4">
-            <div class="text-slate-400 font-semibold uppercase tracking-wider">P&amp;L Department Totals (Net EFT)</div>
-            <div class="flex justify-between"><span>BOH Wages (Incl. Child Minders):</span><span id="sumBohNet" class="font-bold">R 0.00</span></div>
-            <div class="flex justify-between"><span>FOH Wages:</span><span id="sumFohNet" class="font-bold">R 0.00</span></div>
-            <div class="flex justify-between"><span>Weekly Managers:</span><span id="sumWkMgrNet" class="font-bold">R 0.00</span></div>
-          </div>
-          <div class="space-y-1 border-b md:border-b-0 md:border-r border-slate-700 pb-3 md:pb-0 md:pr-4">
-            <div class="text-slate-400 font-semibold uppercase tracking-wider">Statutory &amp; Deductions Reconciliation</div>
-            <div class="flex justify-between"><span>Total Gross (UIF Base):</span><span id="sumWkGross" class="font-bold">R 0.00</span></div>
-            <div class="flex justify-between"><span>Employee UIF (1%) / Employer (1%):</span><span id="sumWkUif" class="font-bold text-amber-300">R 0.00</span></div>
-            <div class="flex justify-between"><span>Night Shift = Taxi Recovery:</span><span id="sumWkTaxi" class="font-bold">R 0.00</span></div>
-            <div class="flex justify-between"><span>Breakages + Uniforms + Loans:</span><span id="sumWkOtherDed" class="font-bold">R 0.00</span></div>
-          </div>
-          <div class="space-y-1 bg-slate-800 p-3 rounded border border-slate-700">
-            <div class="text-emerald-300 font-semibold uppercase tracking-wider">Boss Payout &amp; Cash Summary</div>
-            <div class="flex justify-between text-sm"><span>Total Weekly EFT Payout:</span><span id="sumWkNetEft" class="font-bold text-emerald-400">R 0.00</span></div>
-            <div class="flex justify-between text-sm pt-1 border-t border-slate-700">
-              <span>10% Cash Draw Required:</span>
-              <span id="sumWkCashDraw" class="font-bold text-amber-300">R 0.00</span>
+        <!-- WEEKLY PAYROLL SUBTAB -->
+        <div id="pay-weekly" class="paySubpanel space-y-4">
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs">
+            <div class="bg-slate-50 border border-slate-200 rounded p-2">
+              <span class="text-slate-500 block">BOH Net</span>
+              <strong id="sumBohNet" class="font-mono text-slate-900">R 0.00</strong>
             </div>
-            <p class="text-[11px] text-slate-400 pt-1">Footer summary only — individual payslips display full net pay.</p>
+            <div class="bg-slate-50 border border-slate-200 rounded p-2">
+              <span class="text-slate-500 block">FOH Net</span>
+              <strong id="sumFohNet" class="font-mono text-slate-900">R 0.00</strong>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded p-2">
+              <span class="text-slate-500 block">Wk Mgr Net</span>
+              <strong id="sumWkMgrNet" class="font-mono text-slate-900">R 0.00</strong>
+            </div>
+            <div class="bg-sky-50 border border-sky-200 rounded p-2">
+              <span class="text-sky-700 block">Total Gross</span>
+              <strong id="sumWkGross" class="font-mono text-sky-900">R 0.00</strong>
+            </div>
+            <div class="bg-rose-50 border border-rose-200 rounded p-2">
+              <span class="text-rose-700 block">UIF (Emp / Er)</span>
+              <strong id="sumWkUif" class="font-mono text-rose-900">R 0.00 / R 0.00</strong>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded p-2">
+              <span class="text-slate-500 block">Taxi Recov.</span>
+              <strong id="sumWkTaxi" class="font-mono text-slate-900">R 0.00</strong>
+            </div>
+            <div class="bg-amber-50 border border-amber-200 rounded p-2">
+              <span class="text-amber-800 block">Brk/Uni/Loan</span>
+              <strong id="sumWkOtherDed" class="font-mono text-amber-900">R 0.00</strong>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-300 rounded p-2">
+              <span class="text-emerald-800 block">Total Net EFT</span>
+              <strong id="sumWkNetEft" class="font-mono text-emerald-900">R 0.00</strong>
+            </div>
+            <div class="bg-purple-50 border border-purple-200 rounded p-2">
+              <span class="text-purple-800 block">10% Cash Draw</span>
+              <strong id="sumWkCashDraw" class="font-mono text-purple-900">R 0.00</strong>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-md">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-800 text-white">
+                <tr>
+                  <th class="p-2">Employee</th>
+                  <th class="p-2">Role</th>
+                  <th class="p-2 text-right">Rate</th>
+                  <th class="p-2 text-right">Norm</th>
+                  <th class="p-2 text-right">Sun</th>
+                  <th class="p-2 text-right">OT</th>
+                  <th class="p-2 text-right">PH</th>
+                  <th class="p-2 text-right">Leave</th>
+                  <th class="p-2 text-right">Night</th>
+                  <th class="p-2 text-right">Incentive</th>
+                  <th class="p-2 text-right">Gross</th>
+                  <th class="p-2 text-right">UIF 1%</th>
+                  <th class="p-2 text-right">Taxi</th>
+                  <th class="p-2 text-right">Brk/Uni</th>
+                  <th class="p-2 text-right">Loan</th>
+                  <th class="p-2 text-right">Net EFT</th>
+                  <th class="p-2 text-center">Slip</th>
+                </tr>
+              </thead>
+              <tbody id="weeklyPayrollTableBody" class="divide-y divide-slate-200"></tbody>
+            </table>
           </div>
         </div>
-      </div>
 
-      <!-- Monthly Salaries Subtab -->
-      <div id="pay-monthly" class="subtab-panel hidden space-y-4">
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div>
-            <span class="font-bold text-slate-900">Monthly Salaried Staff &amp; Managers</span>
-            <span class="text-slate-500 ml-2">Paid on the last Friday of the month. Includes monthly Staff Meal Payout &amp; Performance Incentives.</span>
+        <!-- MONTHLY SALARIES SUBTAB -->
+        <div id="pay-monthly" class="paySubpanel hidden space-y-3">
+          <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded p-2.5 text-xs">
+            <span class="text-slate-700 font-medium">SARS 2026/27 Monthly Tax Tables + SA ID Age Rebates (Primary R17,820 | 65+ R9,765 | 75+ R3,249)</span>
+            <label class="flex items-center gap-1.5 font-semibold text-slate-800">
+              <input type="checkbox" id="sdlToggleCheckbox" class="h-4 w-4 text-sky-700" />
+              Include 1% Employer SDL (Payroll &gt; R500k/yr)
+            </label>
           </div>
-          <label class="flex items-center gap-2 font-semibold text-slate-700">
-            <input type="checkbox" id="sdlToggleCheckbox" checked class="h-4 w-4 text-sky-700" />
-            Include 1% SDL (Annual Payroll &gt; R500,000)
-          </label>
-        </div>
 
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 overflow-x-auto">
-          <table class="w-full text-left border-collapse text-xs table-sticky">
-            <thead class="bg-slate-800 text-white">
-              <tr>
-                <th class="p-2.5">Employee</th>
-                <th class="p-2.5">Job Title</th>
-                <th class="p-2.5">Dept</th>
-                <th class="p-2.5 text-right">Monthly Hours</th>
-                <th class="p-2.5 text-right">Basic Salary</th>
-                <th class="p-2.5 text-right">Staff Meals (Mo)</th>
-                <th class="p-2.5 text-right">Incentive</th>
-                <th class="p-2.5 text-right bg-slate-700">Total Gross</th>
-                <th class="p-2.5 text-right text-rose-200">PAYE (2026/27)</th>
-                <th class="p-2.5 text-right text-rose-200">UIF 1% (Cap)</th>
-                <th class="p-2.5 text-right text-rose-200">Advances</th>
-                <th class="p-2.5 text-right bg-slate-900">Net EFT</th>
-                <th class="p-2.5 text-center">Slip</th>
-              </tr>
-            </thead>
-            <tbody id="monthlyPayrollTableBody" class="divide-y divide-slate-200"></tbody>
-          </table>
+          <div class="overflow-x-auto border border-slate-200 rounded-md">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-800 text-white">
+                <tr>
+                  <th class="p-2">Employee</th>
+                  <th class="p-2">Job Title</th>
+                  <th class="p-2">Dept</th>
+                  <th class="p-2 text-right">POS Hrs</th>
+                  <th class="p-2 text-right">Basic Salary</th>
+                  <th class="p-2 text-right">Staff Meals</th>
+                  <th class="p-2 text-right">Incentive</th>
+                  <th class="p-2 text-right">Gross</th>
+                  <th class="p-2 text-right">PAYE</th>
+                  <th class="p-2 text-right">UIF 1%</th>
+                  <th class="p-2 text-right">Loan</th>
+                  <th class="p-2 text-right">Net EFT</th>
+                  <th class="p-2 text-center">Slip</th>
+                </tr>
+              </thead>
+              <tbody id="monthlyPayrollTableBody" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- ===================================================================== -->
-    <!-- PANEL 6: STATUTORY (openHR / uFiling) & P&L WAGE JOURNAL EXPORTS      -->
-    <!-- ===================================================================== -->
-    <section id="panel-exports" class="tab-panel hidden space-y-4">
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <!-- Card 1: openHR Bridge -->
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-col justify-between space-y-3">
-          <div>
-            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-700">Statutory Filing Bridge</span>
-            <h3 class="text-sm font-bold text-slate-900 mt-0.5">openHR Pay-Run CSV</h3>
-            <p class="text-xs text-slate-500 mt-1">Aggregates Normal, Sunday, Overtime, Leave, Night Shift, UIF &amp; PAYE for 1-click upload into openHR (EMP201, UIF &amp; IRP5s).</p>
-          </div>
-          <div class="flex gap-2">
-            <button id="btnExportOpenHRWeekly" type="button" class="flex-1 bg-sky-800 hover:bg-sky-700 text-white text-xs font-semibold py-2 px-2.5 rounded">
-              Weekly CSV
-            </button>
-            <button id="btnExportOpenHRMonthly" type="button" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold py-2 px-2.5 rounded">
-              Monthly CSV
-            </button>
-          </div>
+    <!-- ==================================================================== -->
+    <!-- PANEL 6: PAYSLIPS, uFILING CSV, openHR CSV & P&L EXCEL EXPORTS        -->
+    <!-- ==================================================================== -->
+    <section id="panel-exports" class="tabPanel hidden space-y-4">
+      <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 space-y-4">
+        <div class="border-b border-slate-200 pb-3">
+          <h2 class="text-base font-bold text-slate-900">Compliance Exports, uFiling Bulk CSV &amp; P&amp;L Wage Journal</h2>
+          <p class="text-xs text-slate-500">All CSVs include UTF-8 BOM to preserve 13-digit SA ID leading zeros. Excel workbooks export live SUM and ROUND formulas.</p>
         </div>
 
-        <!-- Card 2: Department of Labour uFiling -->
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-col justify-between space-y-3">
-          <div>
-            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Dept of Labour</span>
-            <h3 class="text-sm font-bold text-slate-900 mt-0.5">uFiling Bulk Declaration CSV</h3>
-            <p class="text-xs text-slate-500 mt-1">Generates monthly uFiling export with preserved leading zeros on SA IDs, aggregated ordinary hours, and non-contribution codes.</p>
-          </div>
-          <button id="btnExportUIFBulk" type="button" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold py-2 px-3 rounded">
-            Download uFiling CSV
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          <button type="button" id="btnExportOpenHRWeekly" class="p-3.5 rounded-lg border border-slate-300 hover:border-sky-600 hover:bg-sky-50 text-left transition">
+            <span class="font-bold text-slate-900 block text-sm">openHR Weekly Pay-Run CSV</span>
+            <span class="text-slate-600 mt-1 block">Itemized normal, Sunday, OT, PH, leave, taxi, breakage, uniform &amp; loan columns.</span>
+          </button>
+
+          <button type="button" id="btnExportOpenHRMonthly" class="p-3.5 rounded-lg border border-slate-300 hover:border-sky-600 hover:bg-sky-50 text-left transition">
+            <span class="font-bold text-slate-900 block text-sm">openHR Monthly Salaries CSV</span>
+            <span class="text-slate-600 mt-1 block">Last-Friday monthly run with SARS 2026/27 PAYE, UIF, SDL &amp; staff meals.</span>
+          </button>
+
+          <button type="button" id="btnExportUIFBulk" class="p-3.5 rounded-lg border border-emerald-400 bg-emerald-50/60 hover:bg-emerald-100/70 text-left transition">
+            <span class="font-bold text-emerald-950 block text-sm">Dept of Labour uFiling Bulk CSV</span>
+            <span class="text-emerald-800 mt-1 block">Monthly declaration with straddling-week protection &amp; R17,712 UIF cap.</span>
+          </button>
+
+          <button type="button" id="btnExportPnLJournal" class="p-3.5 rounded-lg border border-sky-400 bg-sky-50/60 hover:bg-sky-100/70 text-left transition">
+            <span class="font-bold text-sky-950 block text-sm">BOH / FOH / Managers P&amp;L Journal (.xlsx)</span>
+            <span class="text-sky-800 mt-1 block">Formula-preserving Excel summary ready for your Spur Bank P&amp;L Mapper.</span>
+          </button>
+
+          <button type="button" id="btnExportFullWorkbook" class="p-3.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-white text-left transition sm:col-span-2">
+            <span class="font-bold block text-sm">Complete 3-Tab Master Hours &amp; Wages Workbook (.xlsx)</span>
+            <span class="text-slate-300 mt-1 block">Downloads Weekly Hours, Weekly Wages + 10% Cash Draw, and Monthly Salaries in one styled Excel file.</span>
           </button>
         </div>
 
-        <!-- Card 3: BOH / FOH / Managers P&L Wage Journal -->
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-col justify-between space-y-3">
-          <div>
-            <span class="text-[11px] font-bold uppercase tracking-wider text-purple-700">Accounting Integration</span>
-            <h3 class="text-sm font-bold text-slate-900 mt-0.5">BOH / FOH / Managers P&amp;L Journal</h3>
-            <p class="text-xs text-slate-500 mt-1">Splits BOH (incl. Child Minders), FOH, Weekly &amp; Monthly Managers, Staff Meals, Incentives &amp; Employer UIF for your P&amp;L Mapper.</p>
-          </div>
-          <button id="btnExportPnLJournal" type="button" class="w-full bg-purple-800 hover:bg-purple-700 text-white text-xs font-semibold py-2 px-3 rounded">
-            Export P&amp;L Wage Journal (.xlsx)
-          </button>
+        <div id="exportPreviewContainer" class="border border-slate-200 rounded-md p-4 bg-slate-50/50 text-xs text-slate-500">
+          Click any export button above to download the file and inspect a live preview table here.
         </div>
-
-        <!-- Card 4: Full Styled Excel Workbook -->
-        <div class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 flex flex-col justify-between space-y-3">
-          <div>
-            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-700">Master Archive</span>
-            <h3 class="text-sm font-bold text-slate-900 mt-0.5">Complete Hours &amp; Wages (.xlsx)</h3>
-            <p class="text-xs text-slate-500 mt-1">Generates a formatted 2-tab Excel workbook matching your Hours &amp; Wages structure with live totals and BCEA audit notes.</p>
-          </div>
-          <button id="btnExportFullWorkbook" type="button" class="w-full bg-amber-700 hover:bg-amber-600 text-white text-xs font-semibold py-2 px-3 rounded">
-            Download Full Excel (.xlsx)
-          </button>
-        </div>
-      </div>
-
-      <!-- Live Export Preview Table -->
-      <div id="exportPreviewContainer" class="bg-white rounded-lg shadow-sm border border-slate-200 p-4 overflow-x-auto text-xs">
-        <p class="text-slate-400 text-center py-4">Click any export button above to generate the file and inspect its line-by-line breakdown here.</p>
       </div>
     </section>
-
   </main>
 
-  <!-- ======================================================================= -->
-  <!-- MODAL 1: ADD / EDIT EMPLOYEE                                            -->
-  <!-- ======================================================================= -->
-  <div id="employeeModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4 no-print">
-    <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full p-5 space-y-4">
-      <div class="flex items-center justify-between border-b border-slate-200 pb-2.5">
-        <h3 id="employeeModalTitle" class="text-base font-bold text-slate-900">Employee Profile</h3>
-        <button type="button" id="btnCloseEmployeeModal" class="text-slate-500 hover:text-slate-800 font-bold text-lg">&times;</button>
-      </div>
-      <form id="employeeForm" class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <input type="hidden" id="empInternalId" />
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Pilot Empl Number</label>
-          <input type="text" id="empPilotNumber" placeholder="e.g. 25" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block font-semibold text-slate-700 mb-1">Full Legal Name (As on ID/Passport)</label>
-          <input type="text" id="empFullName" required class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">PDF Display Name / Alias</label>
-          <input type="text" id="empPdfAlias" placeholder="e.g. Anicia September" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">SA ID / Passport Number</label>
-          <input type="text" id="empIdNumber" required class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Permit / Waiver Expiry</label>
-          <input type="text" id="empPermitExpiry" placeholder="YYYY-MM-DD or blank" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Start Date</label>
-          <input type="date" id="empStartDate" required class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Job Title</label>
-          <input type="text" id="empJobTitle" placeholder="e.g. Waiter / Griller / Child Minder" required class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">P&amp;L Department</label>
-          <select id="empDept" class="w-full border border-slate-300 rounded px-2.5 py-1.5">
-            <option value="BOH">BOH</option>
-            <option value="FOH">FOH</option>
-            <option value="CHILD_MINDER">Child Minder (Routes to BOH)</option>
-            <option value="MANAGER_BOH">Manager — BOH</option>
-            <option value="MANAGER_FOH">Manager — FOH</option>
-            <option value="MANAGER_SPLIT">Manager — BOH / FOH Split</option>
-          </select>
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Pay Structure</label>
-          <select id="empPayType" class="w-full border border-slate-300 rounded px-2.5 py-1.5">
-            <option value="WEEKLY_HOURLY">Weekly Hourly (R/hr)</option>
-            <option value="WEEKLY_FIXED">Weekly Fixed Amount (R/wk)</option>
-            <option value="MONTHLY_SALARY">Monthly Salary (R/mo)</option>
-          </select>
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Rate / Base Amount (R)</label>
-          <input type="number" id="empRate" step="0.01" min="0" value="30.23" required class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Monthly Staff Meals (R)</label>
-          <input type="number" id="empMonthlyMeal" step="0.01" min="0" value="0" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div class="flex items-center gap-2 pt-4">
-          <input type="checkbox" id="empTaxiEligible" checked class="h-4 w-4 text-sky-700" />
-          <label for="empTaxiEligible" class="font-semibold text-slate-700">Night Shift / Taxi (&gt;18:00)</label>
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Employment Status</label>
-          <select id="empStatus" class="w-full border border-slate-300 rounded px-2.5 py-1.5">
-            <option value="ACTIVE">Active</option>
-            <option value="RESIGNED">Resigned / Terminated</option>
-          </select>
-        </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Bank / UIF Notes</label>
-          <input type="text" id="empNotes" placeholder="e.g. New Bank Acc" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
-        </div>
-        <div class="sm:col-span-3 flex justify-end gap-2 pt-3 border-t border-slate-200">
-          <button type="button" id="btnCancelEmployeeModal" class="px-3.5 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">
-            Cancel
-          </button>
-          <button type="submit" class="px-4 py-1.5 rounded bg-sky-800 hover:bg-sky-700 text-white font-semibold">
-            Save Employee
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ======================================================================= -->
-  <!-- MODAL 2: PRINTABLE / PDF PAYSLIP VIEWER                                 -->
-  <!-- ======================================================================= -->
-  <div id="payslipPrintModal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex flex-col items-center justify-center p-4">
-    <div class="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[92vh] flex flex-col">
-      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-200 no-print">
-        <h3 class="text-sm font-bold text-slate-900">Payslip Print &amp; PDF Preview</h3>
-        <div class="flex gap-2">
-          <button type="button" onclick="window.print()" class="bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold px-3.5 py-1.5 rounded">
+  <!-- BCEA SECTION 32 PRINTABLE / PDF PAYSLIP MODAL -->
+  <div id="payslipPrintModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 overflow-y-auto p-4">
+    <div class="max-w-4xl mx-auto bg-white rounded-lg shadow-xl border border-slate-300 overflow-hidden">
+      <div class="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+        <span class="text-sm font-bold">BCEA Section 32 Itemized Payslip Preview</span>
+        <div class="flex items-center gap-2 text-xs">
+          <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
             Print / Save as PDF
           </button>
-          <button type="button" id="btnClosePayslipModal" class="bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded">
+          <button type="button" id="btnClosePayslipModal" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-semibold">
             Close
           </button>
         </div>
       </div>
-      <div id="payslipPrintArea" class="p-5 overflow-y-auto space-y-4 text-xs"></div>
+      <div id="payslipPrintArea" class="p-4 space-y-4 bg-slate-100"></div>
     </div>
   </div>
 
-  <!-- BASELINE TAB & DATE SHELL GUARD (Works immediately while modular JS files are added) -->
+  <!-- TAB & SUBTAB SWITCHING HELPER -->
   <script>
-    (function () {
-      if (window.pdfjsLib) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      }
-      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+    document.addEventListener('DOMContentLoaded', function () {
+      document.querySelectorAll('.navTabBtn').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
-          document.querySelectorAll('.tab-panel').forEach(function (p) { p.classList.add('hidden'); });
-          btn.classList.add('active');
-          var target = document.getElementById(btn.getAttribute('data-tab'));
-          if (target) target.classList.remove('hidden');
-        });
-      });
-      document.querySelectorAll('.subtab-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var parent = btn.closest('.tab-panel');
-          if (!parent) return;
-          parent.querySelectorAll('.subtab-btn').forEach(function (b) {
-            b.classList.remove('active');
-            b.classList.add('bg-slate-100', 'text-slate-700');
+          var targetId = btn.getAttribute('data-tab-target');
+          document.querySelectorAll('.tabPanel').forEach(function (p) { p.classList.add('hidden'); });
+          document.getElementById(targetId)?.classList.remove('hidden');
+          document.querySelectorAll('.navTabBtn').forEach(function (b) {
+            b.classList.remove('bg-sky-700', 'text-white');
+            b.classList.add('text-slate-700', 'hover:bg-slate-100');
           });
-          parent.querySelectorAll('.subtab-panel').forEach(function (p) { p.classList.add('hidden'); });
-          btn.classList.add('active');
-          btn.classList.remove('bg-slate-100', 'text-slate-700');
-          var target = document.getElementById(btn.getAttribute('data-subtab'));
-          if (target) target.classList.remove('hidden');
+          btn.classList.add('bg-sky-700', 'text-white');
+          btn.classList.remove('text-slate-700', 'hover:bg-slate-100');
         });
       });
-    })();
+
+      document.querySelectorAll('.paySubtabBtn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var targetId = btn.getAttribute('data-pay-subtab');
+          document.querySelectorAll('.paySubpanel').forEach(function (p) { p.classList.add('hidden'); });
+          document.getElementById(targetId)?.classList.remove('hidden');
+          document.querySelectorAll('.paySubtabBtn').forEach(function (b) {
+            b.classList.remove('bg-sky-700', 'text-white');
+            b.classList.add('bg-slate-200', 'text-slate-800');
+          });
+          btn.classList.add('bg-sky-700', 'text-white');
+          btn.classList.remove('bg-slate-200', 'text-slate-800');
+        });
+      });
+    });
   </script>
 
-  <!-- MODULAR APPLICATION SCRIPTS (Delivering 1 complete file per turn) -->
+  <!-- MODULAR APPLICATION SCRIPTS -->
   <script src="store-data.js"></script>
   <script src="pdf-extractor.js"></script>
   <script src="hours-rules.js"></script>
