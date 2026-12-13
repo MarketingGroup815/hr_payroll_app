@@ -30,6 +30,9 @@
 </head>
 <body class="bg-[#F5F7F9] text-slate-800 min-h-screen flex flex-col">
 
+  <!-- TOAST NOTIFICATION BANNER -->
+  <div id="toastBanner" class="hidden fixed bottom-4 right-4 z-50 max-w-md px-4 py-3 rounded-lg shadow-lg text-white text-xs font-semibold bg-slate-800 transition-all"></div>
+
   <!-- TOP APPLICATION HEADER -->
   <header class="bg-[#DCE7F2] text-slate-900 border-b border-[#B9CDE0] shadow-sm sticky top-0 z-30">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -48,14 +51,19 @@
         <div class="flex items-center gap-1 bg-white/90 border border-[#B9CDE0] rounded-md px-2 py-1">
           <label for="activeStoreSelect" class="text-slate-500 font-medium">Store:</label>
           <select id="activeStoreSelect" class="bg-transparent text-slate-900 font-semibold focus:outline-none">
-            <option value="sabino_spur">Sabino Canyon Spur</option>
+            <option value="SAB">Sabino Canyon Spur</option>
+            <option value="TDK">The Daily Coffee Café Knysna</option>
+            <option value="1702">1702 Heritage Kitchen</option>
           </select>
           <button type="button" id="btnAddStore" title="Add another restaurant store" class="ml-1 px-1.5 py-0.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-bold">+ Store</button>
         </div>
 
         <div class="flex items-center gap-1 bg-white/90 border border-[#B9CDE0] rounded-md px-2 py-1">
+          <button type="button" id="btnPrevWeek" title="Previous Week" class="px-1.5 py-0.5 rounded bg-[#E8EEF4] hover:bg-[#DAE3EC] text-slate-800 font-bold">&lsaquo;</button>
           <label for="activeWeekInput" class="text-slate-500 font-medium">Week (Mon):</label>
           <input type="date" id="activeWeekInput" class="bg-transparent text-slate-900 font-mono focus:outline-none" />
+          <button type="button" id="btnNextWeek" title="Next Week" class="px-1.5 py-0.5 rounded bg-[#E8EEF4] hover:bg-[#DAE3EC] text-slate-800 font-bold">&rsaquo;</button>
+          <button type="button" id="btnCurrentWeek" title="Jump to Current Week" class="px-1.5 py-0.5 rounded bg-[#DCE7F2] hover:bg-[#C8D9EA] text-[#1E3B56] font-semibold">Today</button>
         </div>
 
         <div class="flex items-center gap-1 bg-white/90 border border-[#B9CDE0] rounded-md px-2 py-1">
@@ -206,14 +214,46 @@
     <!-- PANEL 2: WEEKLY TIMESHEET (MON - SUN)                                 -->
     <!-- ==================================================================== -->
     <section id="panel-timesheet" class="tabPanel hidden space-y-4">
-      <div class="bg-white rounded-lg shadow-sm border border-[#D8E2EC] p-4 space-y-3">
+      <div class="bg-white rounded-lg shadow-sm border border-[#D8E2EC] p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EBF2] pb-3">
           <div>
             <h2 class="text-base font-bold text-slate-900">Weekly Timesheet Rollup (Monday – Sunday)</h2>
             <p class="text-xs text-slate-500">BCEA rules: Ordinary hours capped at 9.00h/day &amp; 45.00h/week; Sunday 1.5x, Overtime 1.5x, and Public Holiday 2.0x separated automatically.</p>
           </div>
-          <div class="flex items-center gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input type="text" id="tsSearchInput" placeholder="Search staff or Pilot #..." class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-[#F8FAFC]" />
+            <select id="tsDeptFilter" class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-[#F8FAFC]">
+              <option value="ALL">All Departments</option>
+              <option value="BOH">BOH (Kitchen)</option>
+              <option value="FOH">FOH (Floor / Bar)</option>
+              <option value="CHILD_MINDER">Child Minders</option>
+              <option value="MANAGERS">Managers</option>
+            </select>
             <button type="button" id="btnRecalcWeeklyHours" class="px-3 py-1.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-semibold">Refresh Sheet</button>
+          </div>
+        </div>
+
+        <!-- WEEKLY HOURS KPI CARDS -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <div class="bg-[#E5F3EC] border border-[#BFE0CF] rounded p-2.5">
+            <span class="text-[#1E523A] block">Total Actual Hours</span>
+            <strong id="tsTotalActual" class="text-base font-mono text-[#1E523A]">0.00 h</strong>
+          </div>
+          <div class="bg-[#F4F6F8] border border-[#DCE3EA] rounded p-2.5">
+            <span class="text-slate-600 block">Normal Hours</span>
+            <strong id="tsTotalNormal" class="text-base font-mono text-slate-900">0.00 h</strong>
+          </div>
+          <div class="bg-[#FBF3E4] border border-[#EAD6B3] rounded p-2.5">
+            <span class="text-[#73511B] block">Overtime (1.5x)</span>
+            <strong id="tsTotalOvertime" class="text-base font-mono text-[#73511B]">0.00 h</strong>
+          </div>
+          <div class="bg-[#E6F0F8] border border-[#C2D7EA] rounded p-2.5">
+            <span class="text-[#234869] block">Sunday (1.5x)</span>
+            <strong id="tsTotalSunday" class="text-base font-mono text-[#234869]">0.00 h</strong>
+          </div>
+          <div class="bg-[#FBEAEA] border border-[#ECC6C6] rounded p-2.5">
+            <span class="text-[#7F2D2D] block">NSO / BCEA Alerts</span>
+            <strong id="tsTotalNsoAlerts" class="text-base font-mono text-[#7F2D2D]">0</strong>
           </div>
         </div>
 
@@ -222,7 +262,6 @@
             <thead id="weeklyTimesheetHeadRow" class="bg-[#DCE7F2] text-slate-800 border-b border-[#B9CDE0]">
               <tr>
                 <th class="p-2">Employee</th>
-                <th class="p-2">Dept</th>
                 <th class="p-2 text-center">Mon</th>
                 <th class="p-2 text-center">Tue</th>
                 <th class="p-2 text-center">Wed</th>
@@ -231,11 +270,12 @@
                 <th class="p-2 text-center">Sat</th>
                 <th class="p-2 text-center">Sun</th>
                 <th class="p-2 text-right">Normal</th>
-                <th class="p-2 text-right">Sun 1.5x</th>
                 <th class="p-2 text-right">OT 1.5x</th>
+                <th class="p-2 text-right">Sun 1.5x</th>
                 <th class="p-2 text-right">PH 2.0x</th>
-                <th class="p-2 text-right">Actual</th>
+                <th class="p-2 text-right">Total</th>
                 <th class="p-2 text-right">Taxi (R)</th>
+                <th class="p-2 text-right">Bonus / Ded.</th>
               </tr>
             </thead>
             <tbody id="weeklyTimesheetTableBody" class="divide-y divide-[#E5ECF2]"></tbody>
@@ -249,9 +289,19 @@
     <!-- ==================================================================== -->
     <section id="panel-staff" class="tabPanel hidden space-y-4">
       <div class="bg-white rounded-lg shadow-sm border border-[#D8E2EC] p-4 space-y-4">
-        <div class="border-b border-[#E3EBF2] pb-3">
-          <h2 class="text-base font-bold text-slate-900">Staff &amp; Rates Vault</h2>
-          <p class="text-xs text-slate-500">Manage Pilot POS employee numbers, 13-digit SA IDs (used for 2026/27 PAYE age rebates &amp; uFiling DOB), departments, and pay structures.</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EBF2] pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Staff &amp; Rates Vault</h2>
+            <p class="text-xs text-slate-500">Manage Pilot POS employee numbers, 13-digit SA IDs (used for 2026/27 PAYE age rebates &amp; uFiling DOB), departments, and pay structures.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input type="text" id="staffSearchInput" placeholder="Filter staff name, ID, role..." class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-[#F8FAFC]" />
+            <select id="staffStatusFilter" class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-[#F8FAFC]">
+              <option value="ACTIVE">Active Staff</option>
+              <option value="RESIGNED">Resigned / Terminated</option>
+              <option value="ALL">All Staff</option>
+            </select>
+          </div>
         </div>
 
         <form id="staffForm" class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 bg-[#F4F7FA] p-3 rounded-md border border-[#D8E2EC] text-xs">
@@ -288,7 +338,7 @@
             <select id="empPayType" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white">
               <option value="WEEKLY_HOURLY">Weekly Hourly</option>
               <option value="WEEKLY_FIXED">Weekly Fixed</option>
-              <option value="MONTHLY_SALARY">Monthly Salary</option>
+              <option value="MONTHLY_SALARIED">Monthly Salary</option>
             </select>
           </div>
           <div>
@@ -304,20 +354,57 @@
             <input type="date" id="empStartDate" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
           </div>
           <div>
+            <label class="block font-semibold text-slate-700 mb-1">End Date (if Resigned)</label>
+            <input type="date" id="empEndDate" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
+          </div>
+          <div>
             <label class="block font-semibold text-slate-700 mb-1">Status</label>
             <select id="empStatus" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white">
               <option value="ACTIVE">ACTIVE</option>
               <option value="RESIGNED">RESIGNED</option>
             </select>
           </div>
-          <div class="flex items-end gap-2">
-            <label class="flex items-center gap-1.5 text-slate-700 font-semibold pb-1.5">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Permit / Visa Expiry</label>
+            <input type="date" id="empPermitExpiry" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Bank Name</label>
+            <input type="text" id="empBankName" placeholder="e.g. FNB / Capitec" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Account Number</label>
+            <input type="text" id="empBankAccount" placeholder="Account #" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Branch Code</label>
+            <input type="text" id="empBranchCode" placeholder="e.g. 250655" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">uFiling Non-Contrib Code</label>
+            <select id="empUifReason" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white">
+              <option value="">None (Active Contributor)</option>
+              <option value="01">01 - Deceased</option>
+              <option value="02">02 - Retired</option>
+              <option value="03">03 - Dismissed</option>
+              <option value="04">04 - Contract Expired</option>
+              <option value="05">05 - Resigned</option>
+              <option value="06">06 - Constructive Dismissal</option>
+              <option value="07">07 - Insolvency / Liquidation</option>
+            </select>
+          </div>
+          <div class="flex flex-wrap items-end gap-3 pb-1.5">
+            <label class="flex items-center gap-1.5 text-slate-700 font-semibold">
               <input type="checkbox" id="empTaxiEligible" checked class="h-4 w-4 accent-[#4B6B88]" />
               Night Taxi (&gt;18:00)
             </label>
+            <label class="flex items-center gap-1.5 text-slate-700 font-semibold">
+              <input type="checkbox" id="empUifExempt" class="h-4 w-4 accent-[#4B6B88]" />
+              UIF Exempt
+            </label>
           </div>
           <div class="sm:col-span-3 lg:col-span-6 flex items-center gap-2 pt-1">
-            <button type="submit" class="px-4 py-1.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-bold">Save Employee</button>
+            <button type="submit" id="btnSaveEmployee" class="px-4 py-1.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-bold">Save Employee</button>
             <button type="button" id="btnResetStaffForm" class="px-3 py-1.5 rounded bg-[#E8EEF4] hover:bg-[#DAE3EC] text-slate-800 font-semibold">Clear Form</button>
           </div>
         </form>
@@ -389,7 +476,7 @@
       <div class="bg-white rounded-lg shadow-sm border border-[#D8E2EC] p-4 space-y-3">
         <div>
           <h3 class="text-sm font-bold text-slate-900">Uniform Issue &amp; Installment Register</h3>
-          <p class="text-xs text-slate-500">Automatically deducts scheduled weekly installments from issue date until paid off.</p>
+          <p class="text-xs text-slate-500">Automatically deducts scheduled weekly or monthly installments from issue date until paid off.</p>
         </div>
         <form id="uniformForm" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-[#F4F7FA] p-3 rounded border border-[#D8E2EC] text-xs">
           <select id="uniEmpSelect" required class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-white sm:col-span-2"></select>
@@ -397,7 +484,7 @@
           <input type="text" id="uniItems" required placeholder="Uniform Items Issued" class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-white" />
           <input type="number" step="0.01" id="uniTotalCost" required placeholder="Total Cost (R)" class="border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
           <div class="flex items-center gap-2">
-            <input type="number" step="0.01" id="uniWeeklyInstallment" required placeholder="Wk Inst (R)" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
+            <input type="number" step="0.01" id="uniWeeklyInstallment" required placeholder="Inst Amt (R)" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono bg-white" />
             <button type="submit" class="px-3 py-1.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-bold">Issue</button>
           </div>
         </form>
@@ -409,7 +496,7 @@
                 <th class="p-2">Employee</th>
                 <th class="p-2">Items Issued</th>
                 <th class="p-2 text-right">Total Cost</th>
-                <th class="p-2 text-right">Weekly Inst.</th>
+                <th class="p-2 text-right">Installment</th>
                 <th class="p-2 text-right">Remaining</th>
                 <th class="p-2 text-right">Actions</th>
               </tr>
@@ -542,7 +629,7 @@
               <strong id="sumWkUif" class="font-mono text-[#7F2D2D]">R 0.00 / R 0.00</strong>
             </div>
             <div class="bg-[#F4F6F8] border border-[#DCE3EA] rounded p-2">
-              <span class="text-slate-500 block">Taxi Recov.</span>
+              <span class="text-slate-500 block">Night Taxi</span>
               <strong id="sumWkTaxi" class="font-mono text-slate-900">R 0.00</strong>
             </div>
             <div class="bg-[#FBF3E4] border border-[#EAD6B3] rounded p-2">
@@ -571,11 +658,10 @@
                   <th class="p-2 text-right">OT</th>
                   <th class="p-2 text-right">PH</th>
                   <th class="p-2 text-right">Leave</th>
-                  <th class="p-2 text-right">Night</th>
-                  <th class="p-2 text-right">Incentive</th>
+                  <th class="p-2 text-right">Night Taxi</th>
+                  <th class="p-2 text-right">Bonus/Meal</th>
                   <th class="p-2 text-right">Gross</th>
                   <th class="p-2 text-right">UIF 1%</th>
-                  <th class="p-2 text-right">Taxi</th>
                   <th class="p-2 text-right">Brk/Uni</th>
                   <th class="p-2 text-right">Loan</th>
                   <th class="p-2 text-right">Net EFT</th>
@@ -589,7 +675,7 @@
 
         <!-- MONTHLY SALARIES SUBTAB -->
         <div id="pay-monthly" class="paySubpanel hidden space-y-3">
-          <div class="flex items-center justify-between bg-[#F4F7FA] border border-[#D8E2EC] rounded p-2.5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-[#F4F7FA] border border-[#D8E2EC] rounded p-2.5 text-xs">
             <span class="text-slate-700 font-medium">SARS 2026/27 Monthly Tax Tables + SA ID Age Rebates (Primary R17,820 | 65+ R9,765 | 75+ R3,249)</span>
             <label class="flex items-center gap-1.5 font-semibold text-slate-800">
               <input type="checkbox" id="sdlToggleCheckbox" class="h-4 w-4 accent-[#4B6B88]" />
@@ -611,7 +697,7 @@
                   <th class="p-2 text-right">Gross</th>
                   <th class="p-2 text-right">PAYE</th>
                   <th class="p-2 text-right">UIF 1%</th>
-                  <th class="p-2 text-right">Loan</th>
+                  <th class="p-2 text-right">Uni/Loan</th>
                   <th class="p-2 text-right">Net EFT</th>
                   <th class="p-2 text-center">Slip</th>
                 </tr>
@@ -628,9 +714,15 @@
     <!-- ==================================================================== -->
     <section id="panel-exports" class="tabPanel hidden space-y-4">
       <div class="bg-white rounded-lg shadow-sm border border-[#D8E2EC] p-4 space-y-4">
-        <div class="border-b border-[#E3EBF2] pb-3">
-          <h2 class="text-base font-bold text-slate-900">Compliance Exports, uFiling Bulk CSV &amp; P&amp;L Wage Journal</h2>
-          <p class="text-xs text-slate-500">All CSVs include UTF-8 BOM to preserve 13-digit SA ID leading zeros. Excel workbooks export live SUM and ROUND formulas.</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EBF2] pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Compliance Exports, uFiling Bulk CSV &amp; P&amp;L Wage Journal</h2>
+            <p class="text-xs text-slate-500">All CSVs include UTF-8 BOM to preserve 13-digit SA ID leading zeros. Excel workbooks export live SUM and ROUND formulas.</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <button type="button" id="btnExportPrintWeeklySlips" class="px-3 py-1.5 rounded bg-[#4B6B88] hover:bg-[#3D5973] text-white font-semibold">Print Weekly Payslips</button>
+            <button type="button" id="btnExportPrintMonthlySlips" class="px-3 py-1.5 rounded bg-[#3D7A5E] hover:bg-[#31634C] text-white font-semibold">Print Monthly Payslips</button>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
@@ -646,7 +738,7 @@
 
           <button type="button" id="btnExportUIFBulk" class="p-3.5 rounded-lg border border-[#BFE0CF] bg-[#E5F3EC]/70 hover:bg-[#D7ECE2] text-left transition">
             <span class="font-bold text-[#1E523A] block text-sm">Dept of Labour uFiling Bulk CSV</span>
-            <span class="text-[#2D664B] mt-1 block">Monthly declaration with straddling-week protection &amp; R17,712 UIF cap.</span>
+            <span class="text-[#2D664B] mt-1 block">Calendar-month declaration with exact day-level UIF aggregation &amp; R17,712 cap.</span>
           </button>
 
           <button type="button" id="btnExportPnLJournal" class="p-3.5 rounded-lg border border-[#B9CDE0] bg-[#E6F0F8]/80 hover:bg-[#DCE7F2] text-left transition">
