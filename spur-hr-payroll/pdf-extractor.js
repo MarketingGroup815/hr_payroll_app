@@ -64,6 +64,12 @@
     return hh * 60 + mm;
   }
 
+  function formatTimeTokenHHMM(token) {
+    const mins = parseTimeTokenToMins(token);
+    if (mins !== null) return minsToHHMM(mins);
+    return String(token || '').trim().replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1');
+  }
+
   function normalizeDateToken(str) {
     const s = String(str || '').trim();
     let m = s.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
@@ -90,7 +96,6 @@
 
   function isNonShiftMetadataDateLine(lowerLine) {
     if (NON_SHIFT_DATE_KEYWORDS.some(kw => lowerLine.includes(kw))) return true;
-    // Ignore standalone "To: 2026/12/07" or "To 07/12/2026" range-end headers
     if (/^\s*to\s*[:\-]?\s*(20\d{2}|\d{1,2})[-/]/.test(lowerLine)) return true;
     return false;
   }
@@ -311,7 +316,9 @@
 
     for (let idx = 0; idx < punchEvents.length; idx++) {
       const ev = punchEvents[idx];
-      punchLabels.push(`${ev.inStr || '-'}–${ev.outStr || 'NSO'}`);
+      const cleanIn = formatTimeTokenHHMM(ev.inStr || '-');
+      const cleanOut = formatTimeTokenHHMM(ev.outStr || 'NSO');
+      punchLabels.push(`${cleanIn}–${cleanOut}`);
 
       if (ev.hasNsi) {
         nsoFlag = true;
@@ -362,8 +369,8 @@
         pilotNumber,
         employeeName,
         dept,
-        timeIn: punchEvents[0]?.inStr || '-',
-        timeOut: punchEvents[punchEvents.length - 1]?.outStr || 'NSO',
+        timeIn: formatTimeTokenHHMM(punchEvents[0]?.inStr || '-'),
+        timeOut: formatTimeTokenHHMM(punchEvents[punchEvents.length - 1]?.outStr || 'NSO'),
         punchesText,
         rawMins: 0,
         breakMins: 0,
@@ -449,6 +456,9 @@
       employeeId: (emp && emp.id) || e.employeeId || e.empId || '',
       employeeName: (emp && emp.fullName) || e.employeeName || '',
       dept: (emp && emp.dept) || e.dept || 'UNASSIGNED',
+      timeIn: formatTimeTokenHHMM(e.timeIn),
+      timeOut: formatTimeTokenHHMM(e.timeOut),
+      punchesText: String(e.punchesText || '').replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1'),
       finalMins,
       hours: decHours,
       decimalHours: decHours,
@@ -513,8 +523,7 @@
         if (!rowEmp) return;
         if (maybeEmp) currentEmpMeta = maybeEmp;
 
-        // If a wrapped post-midnight clock-out line arrives on next calendar day (<=01:00 AM)
-        // right after an open evening NSO shift on the prior date, attach it to the prior night's shift
+        // Attach wrapped post-midnight clock-out (<= 01:00 AM) to prior night's open NSO shift
         if (timeMatches.length === 1 && !hasNso && !hasNsi) {
           const singleOutMins = parseTimeTokenToMins(timeMatches[0]);
           if (singleOutMins !== null && singleOutMins <= 60) {
@@ -525,7 +534,7 @@
               const lastEv = prevGroup.events[prevGroup.events.length - 1];
               if (lastEv.hasNso && lastEv.inMins !== null && lastEv.inMins > 720) {
                 lastEv.hasNso = false;
-                lastEv.outStr = timeMatches[0];
+                lastEv.outStr = formatTimeTokenHHMM(timeMatches[0]);
                 lastEv.outMins = singleOutMins;
                 return;
               }
@@ -538,7 +547,7 @@
             hasNsi: true,
             hasNso: false,
             inStr: 'NSI',
-            outStr: timeMatches[0] || '-',
+            outStr: timeMatches[0] ? formatTimeTokenHHMM(timeMatches[0]) : '-',
             inMins: null,
             outMins: timeMatches[0] ? parseTimeTokenToMins(timeMatches[0]) : null
           });
@@ -549,7 +558,7 @@
           addEvent(shiftDate, rowEmp, {
             hasNsi: false,
             hasNso: true,
-            inStr: timeMatches[0] || '-',
+            inStr: timeMatches[0] ? formatTimeTokenHHMM(timeMatches[0]) : '-',
             outStr: 'NSO',
             inMins: timeMatches[0] ? parseTimeTokenToMins(timeMatches[0]) : null,
             outMins: null
@@ -560,8 +569,8 @@
         addEvent(shiftDate, rowEmp, {
           hasNsi: false,
           hasNso: false,
-          inStr: timeMatches[0],
-          outStr: timeMatches[1],
+          inStr: formatTimeTokenHHMM(timeMatches[0]),
+          outStr: formatTimeTokenHHMM(timeMatches[1]),
           inMins: parseTimeTokenToMins(timeMatches[0]),
           outMins: parseTimeTokenToMins(timeMatches[1])
         });
@@ -722,7 +731,9 @@
         ? `<div class="font-semibold text-slate-900">${PayrollStore.escapeHtml(matchedEmp.fullName)}</div><div class="text-[10px] text-slate-500">${PayrollStore.escapeHtml(matchedEmp.dept)}${incompleteProfile ? ' • <span class="text-[#73511B] font-semibold">Set ID/Rate in Tab 3</span>' : ''}</div>`
         : '<span class="text-[#7F2D2D] font-semibold">Unmatched</span>';
 
-      const punchesDisplay = r.punchesText || `${r.timeIn || '-'}–${r.timeOut || '-'}`;
+      const punchesDisplay = String(
+        r.punchesText || `${formatTimeTokenHHMM(r.timeIn || '-')}–${formatTimeTokenHHMM(r.timeOut || '-')}`
+      ).replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1');
 
       let auditBadge = '<span class="px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] border border-[#BFE0CF] text-[10px] font-semibold">Valid</span>';
       if (r.nsoFlag) {
@@ -900,7 +911,7 @@
     if (previewBuckets[targetDate]) {
       delete previewBuckets[targetDate];
       const remaining = Object.keys(previewBuckets)
-        .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
+        .filter(k => Array.isArray(previewBuckets[k]) && previewBuckets[k].length > 0)
         .sort();
       const nextDate = remaining[0] || targetDate;
       setSelectedDailyDate(nextDate);
