@@ -1,212 +1,313 @@
 /* ============================================================================
  * hours-rules.js
- * Weekly Mon-Sun Timesheet Ledger, Sectoral Determination 14 / BCEA Hours Split
- * (<=9h/day & <=45h/wk Ordinary, >9h/day or >45h/wk 1.5x OT, Sunday 1.5x),
- * Monthly Hours Aggregator for uFiling & Weekly Bonus/Deduction Adjustments
+ * Weekly Timesheet Rollup (Mon–Sun), SA Public Holiday Calendar (2025–2027),
+ * BCEA Sectoral Determination 14 Overtime/Sunday/PH Split & Weekly Adjustments
  * ============================================================================ */
 
 (function (global) {
   'use strict';
 
-  const DAILY_ORDINARY_CAP_MINS = 9 * 60;   // 9.00 hours (540 mins) Mon-Sat
-  const WEEKLY_ORDINARY_CAP_MINS = 45 * 60; // 45.00 hours (2700 mins) Mon-Sat
+  const SA_PUBLIC_HOLIDAYS = {
+    // 2025 (including Public Holidays Act Monday observances)
+    '2025-01-01': "New Year's Day",
+    '2025-03-21': 'Human Rights Day',
+    '2025-04-18': 'Good Friday',
+    '2025-04-21': 'Family Day',
+    '2025-04-27': 'Freedom Day',
+    '2025-04-28': 'Freedom Day (Observed)',
+    '2025-05-01': "Workers' Day",
+    '2025-06-16': 'Youth Day',
+    '2025-08-09': "National Women's Day",
+    '2025-09-24': 'Heritage Day',
+    '2025-12-16': 'Day of Reconciliation',
+    '2025-12-25': 'Christmas Day',
+    '2025-12-26': 'Day of Goodwill',
+
+    // 2026 (including Public Holidays Act Monday observances)
+    '2026-01-01': "New Year's Day",
+    '2026-03-21': 'Human Rights Day',
+    '2026-04-03': 'Good Friday',
+    '2026-04-06': 'Family Day',
+    '2026-04-27': 'Freedom Day',
+    '2026-05-01': "Workers' Day",
+    '2026-06-16': 'Youth Day',
+    '2026-08-09': "National Women's Day",
+    '2026-08-10': "National Women's Day (Observed)",
+    '2026-09-24': 'Heritage Day',
+    '2026-12-16': 'Day of Reconciliation',
+    '2026-12-25': 'Christmas Day',
+    '2026-12-26': 'Day of Goodwill',
+
+    // 2027 (including Public Holidays Act Monday observances)
+    '2027-01-01': "New Year's Day",
+    '2027-03-21': 'Human Rights Day',
+    '2027-03-22': 'Human Rights Day (Observed)',
+    '2027-03-26': 'Good Friday',
+    '2027-03-29': 'Family Day',
+    '2027-04-27': 'Freedom Day',
+    '2027-05-01': "Workers' Day",
+    '2027-06-16': 'Youth Day',
+    '2027-08-09': "National Women's Day",
+    '2027-09-24': 'Heritage Day',
+    '2027-12-16': 'Day of Reconciliation',
+    '2027-12-25': 'Christmas Day',
+    '2027-12-26': 'Day of Goodwill',
+    '2027-12-27': 'Day of Goodwill (Observed)'
+  };
 
   function round2(num) {
     return Math.round((Number(num) || 0) * 100) / 100;
   }
 
-  /* --------------------------------------------------------------------------
-   * 1. Weekly Adjustment Storage Helpers (Bonus / Deduction / Notes)
-   * -------------------------------------------------------------------------- */
-  function getWeeklyAdjustment(store, weekStartISO, empId) {
-    if (!store || !store.weeklyAdjustments) {
-      return { bonus: 0, deduction: 0, note: '' };
+  function isPublicHoliday(dateStr, storeObj) {
+    const store = storeObj || PayrollStore.getActiveStore();
+    const overrides = (store && store.publicHolidayOverrides) || {};
+    if (Object.prototype.hasOwnProperty.call(overrides, dateStr)) {
+      return {
+        isHoliday: Boolean(overrides[dateStr]),
+        name: overrides[dateStr] ? (SA_PUBLIC_HOLIDAYS[dateStr] || 'Manual Public Holiday') : ''
+      };
     }
-    const nested = store.weeklyAdjustments[weekStartISO] && store.weeklyAdjustments[weekStartISO][empId];
-    const flat = store.weeklyAdjustments[`${weekStartISO}__${empId}`];
-    const src = nested || flat || {};
+    if (SA_PUBLIC_HOLIDAYS[dateStr]) {
+      return { isHoliday: true, name: SA_PUBLIC_HOLIDAYS[dateStr] };
+    }
+    return { isHoliday: false, name: '' };
+  }
+
+  function toggleDatePublicHoliday(dateStr) {
+    const store = PayrollStore.getActiveStore();
+    if (!store.publicHolidayOverrides) store.publicHolidayOverrides = {};
+    const current = isPublicHoliday(dateStr, store).isHoliday;
+    store.publicHolidayOverrides[dateStr] = !current;
+    PayrollStore.saveState();
+    PayrollStore.showToast(
+      !current
+        ? `${dateStr} marked as Public Holiday (2.0x rate).`
+        : `${dateStr} reverted to standard day rate.`,
+      'info'
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 1. Weekly Adjustment Helpers (Bonus, Meal Allowance, Other Deduction)
+   * -------------------------------------------------------------------------- */
+  function getWeeklyAdjustment(storeObj, weekStart, empId) {
+    const store = storeObj || PayrollStore.getActiveStore();
+    const adjs = (store && store.weeklyAdjustments) || {};
+    const compositeKey = `${weekStart}__${empId}`;
+    const raw = adjs[compositeKey] || (adjs[weekStart] && adjs[weekStart][empId]) || {};
     return {
-      bonus: Number(src.bonus || 0) || 0,
-      deduction: Number(src.deduction || 0) || 0,
-      note: String(src.note || '').trim()
+      bonus: Number(raw.bonus) || 0,
+      mealAllowance: Number(raw.mealAllowance) || 0,
+      customDeduction: Number(raw.customDeduction) || 0,
+      notes: String(raw.notes || '').trim()
     };
   }
 
-  function setWeeklyAdjustment(store, weekStartISO, empId, patch) {
+  function saveWeeklyAdjustment(storeObj, weekStart, empId, patch) {
+    const store = storeObj || PayrollStore.getActiveStore();
     if (!store.weeklyAdjustments) store.weeklyAdjustments = {};
-    if (!store.weeklyAdjustments[weekStartISO]) store.weeklyAdjustments[weekStartISO] = {};
-    const prev = getWeeklyAdjustment(store, weekStartISO, empId);
-    store.weeklyAdjustments[weekStartISO][empId] = Object.assign({}, prev, patch);
+    const compositeKey = `${weekStart}__${empId}`;
+    const existing = getWeeklyAdjustment(store, weekStart, empId);
+    store.weeklyAdjustments[compositeKey] = {
+      bonus: patch.bonus !== undefined ? (Number(patch.bonus) || 0) : existing.bonus,
+      mealAllowance: patch.mealAllowance !== undefined ? (Number(patch.mealAllowance) || 0) : existing.mealAllowance,
+      customDeduction: patch.customDeduction !== undefined ? (Number(patch.customDeduction) || 0) : existing.customDeduction,
+      notes: patch.notes !== undefined ? String(patch.notes || '').trim() : existing.notes
+    };
   }
 
   /* --------------------------------------------------------------------------
-   * 2. Core Weekly Timesheet Calculation (Mon-Sun Locked Shifts)
+   * 2. Core BCEA Weekly Timesheet Calculation Engine
    * -------------------------------------------------------------------------- */
-  function calculateWeeklyTimesheet(weekStartISO, storeOverride) {
-    const store = storeOverride || PayrollStore.getActiveStore();
-    const monISO = PayrollStore.getMondayOfWeek(weekStartISO || PayrollStore.getState().activeWeekStart);
-    const sunISO = PayrollStore.getSundayOfWeek(monISO);
-    const weekDays = PayrollStore.getWeekDates(monISO);
-
-    let lockedCount = 0;
-    weekDays.forEach(wd => {
-      if (store.dailyLogs[wd.dateStr] && store.dailyLogs[wd.dateStr].locked) {
-        lockedCount++;
-      }
-    });
-
-    // Map employee IDs to bucketed daily shifts across Mon-Sun
-    const empMap = new Map();
-
-    // Seed all ACTIVE weekly employees + any employee who has a locked shift this week
-    store.employees.forEach(emp => {
-      const isWeekly = emp.payType === 'WEEKLY_HOURLY' || emp.payType === 'WEEKLY_FIXED';
-      if (emp.status === 'ACTIVE' && isWeekly) {
-        empMap.set(emp.id, emp);
-      }
-    });
-
-    weekDays.forEach(wd => {
-      const dayLog = store.dailyLogs[wd.dateStr];
-      if (!dayLog || !dayLog.locked || !Array.isArray(dayLog.entries)) return;
-      dayLog.entries.forEach(entry => {
-        if (entry.employeeId) {
-          const found = store.employees.find(e => e.id === entry.employeeId);
-          if (found) empMap.set(found.id, found);
-        }
+  function calculateWeeklyTimesheet(weekStartISO, options) {
+    const opts = options || {};
+    const store = opts.store || PayrollStore.getActiveStore();
+    const weekStart = PayrollStore.getMondayOfWeek(weekStartISO || PayrollStore.getState().activeWeekStart);
+    const weekDays = PayrollStore.getWeekDates(weekStart).map(d => {
+      const ph = isPublicHoliday(d.dateStr, store);
+      const dayLog = store.dailyLogs && store.dailyLogs[d.dateStr];
+      return Object.assign({}, d, {
+        isPublicHoliday: ph.isHoliday,
+        holidayName: ph.name,
+        isLocked: Boolean(dayLog && dayLog.locked)
       });
     });
 
+    const employees = Array.isArray(store.employees) ? store.employees : [];
     const rows = [];
 
-    empMap.forEach(emp => {
-      let monSatOrdCandidateMins = 0;
-      let monSatDailyOtMins = 0;
+    const totals = {
+      actualHours: 0,
+      normalHours: 0,
+      overtimeHours: 0,
+      sundayHours: 0,
+      publicHolidayHours: 0,
+      taxiTrips: 0,
+      taxiAllowance: 0,
+      nsoAlerts: 0,
+      bonusTotal: 0,
+      mealAllowanceTotal: 0,
+      customDeductionTotal: 0
+    };
+
+    employees.forEach(emp => {
+      const dailyMap = {};
+      const dailyList = [];
+
+      let monToSatNormalMins = 0;
+      let monToSatDailyOtMins = 0;
       let sundayMins = 0;
+      let publicHolidayMins = 0;
+      let actualMins = 0;
       let taxiTrips = 0;
-      let mealDays = 0;
+      let taxiAllowance = 0;
       let nsoCount = 0;
-      let over11Count = 0;
+      let bceaAlertCount = 0;
 
-      const daily = weekDays.map(wd => {
-        const dayLog = store.dailyLogs[wd.dateStr];
-        const isLocked = Boolean(dayLog && dayLog.locked);
+      weekDays.forEach(wd => {
+        const dayLog = store.dailyLogs && store.dailyLogs[wd.dateStr];
+        let dayMins = 0;
+        let dayNso = false;
+        let dayNsoReason = '';
+        let dayBceaAlert = false;
+        let dayTaxi = false;
+        let dayTaxiAmt = 0;
 
-        if (!isLocked || !Array.isArray(dayLog.entries)) {
-          return {
-            dateStr: wd.dateStr,
-            dayShort: wd.dayShort,
-            isSunday: wd.isSunday,
-            locked: false,
-            mins: 0,
-            hours: 0,
-            taxi: false,
-            nsoFlag: false,
-            over11Alert: false
-          };
+        if (dayLog && dayLog.locked && Array.isArray(dayLog.entries)) {
+          const matchingEntries = dayLog.entries.filter(
+            e => (e.employeeId === emp.id || e.empId === emp.id)
+          );
+
+          matchingEntries.forEach(entry => {
+            if (entry.nsoFlag) {
+              dayNso = true;
+              dayNsoReason = entry.nsoReason || 'NSO';
+              return;
+            }
+            const mins = Math.max(0, Math.round(Number(entry.finalMins != null ? entry.finalMins : ((Number(entry.hours || entry.decimalHours) || 0) * 60)) || 0));
+            dayMins += mins;
+            if (entry.bceaAlert || mins > 660) dayBceaAlert = true;
+            if (emp.taxiEligible && mins > 0 && (entry.taxi || Number(entry.taxiTrip) > 0 || Number(entry.taxiAmount) > 0)) {
+              dayTaxi = true;
+            }
+          });
         }
 
-        const empEntries = dayLog.entries.filter(e => e.employeeId === emp.id);
-        let dayMins = 0;
-        let dayTaxi = false;
-        let dayNso = false;
-        let dayOver11 = false;
-
-        empEntries.forEach(e => {
-          const evaluated = global.PilotExtractor
-            ? global.PilotExtractor.evaluateDailyShiftEntry(e, emp)
-            : e;
-
-          if (evaluated.nsoFlag) {
-            dayNso = true;
-            nsoCount++;
-          } else {
-            const mins = Math.max(0, Math.round(Number(evaluated.finalMins) || Math.round((Number(evaluated.decimalHours) || 0) * 60)));
-            dayMins += mins;
-            if (mins > 660) {
-              dayOver11 = true;
-              over11Count++;
-            }
-          }
-
-          if (evaluated.taxi) {
-            dayTaxi = true;
-          }
-        });
-
+        if (dayNso) nsoCount++;
+        if (dayBceaAlert || dayMins > 660) {
+          dayBceaAlert = true;
+          bceaAlertCount++;
+        }
         if (dayTaxi && dayMins > 0) {
           taxiTrips += 1;
+          dayTaxiAmt = 10;
+          taxiAllowance += 10;
         }
+
+        actualMins += dayMins;
+
         if (dayMins > 0) {
-          mealDays += 1;
+          if (wd.isPublicHoliday) {
+            publicHolidayMins += dayMins;
+          } else if (wd.isSunday) {
+            sundayMins += dayMins;
+          } else {
+            // Sectoral Determination 14: max 9.00h (540 mins) ordinary per day
+            const ord = Math.min(dayMins, 540);
+            const ot = Math.max(0, dayMins - 540);
+            monToSatNormalMins += ord;
+            monToSatDailyOtMins += ot;
+          }
         }
 
-        if (wd.isSunday) {
-          sundayMins += dayMins;
-        } else {
-          const ordPart = Math.min(dayMins, DAILY_ORDINARY_CAP_MINS);
-          const otPart = Math.max(0, dayMins - DAILY_ORDINARY_CAP_MINS);
-          monSatOrdCandidateMins += ordPart;
-          monSatDailyOtMins += otPart;
-        }
-
-        return {
+        const dayCell = {
           dateStr: wd.dateStr,
           dayShort: wd.dayShort,
           isSunday: wd.isSunday,
-          locked: true,
-          mins: dayMins,
-          hours: round2(dayMins / 60),
-          taxi: dayTaxi && dayMins > 0,
+          isPublicHoliday: wd.isPublicHoliday,
+          holidayName: wd.holidayName,
+          isLocked: wd.isLocked,
+          finalMins: dayMins,
+          decimalHours: round2(dayMins / 60),
           nsoFlag: dayNso,
-          over11Alert: dayOver11
+          nsoReason: dayNsoReason,
+          bceaAlert: dayBceaAlert,
+          taxi: dayTaxi,
+          taxiAmount: dayTaxiAmt
         };
+
+        dailyMap[wd.dateStr] = dayCell;
+        dailyList.push(dayCell);
       });
 
-      // Enforce 45-hour weekly ordinary cap on Mon-Sat ordinary hours
-      const normalMins = Math.min(monSatOrdCandidateMins, WEEKLY_ORDINARY_CAP_MINS);
-      const weeklyOverflowOtMins = Math.max(0, monSatOrdCandidateMins - WEEKLY_ORDINARY_CAP_MINS);
-      const overtimeMins = monSatDailyOtMins + weeklyOverflowOtMins;
-      const totalMins = normalMins + overtimeMins + sundayMins;
+      // Weekly ordinary cap: max 45.00h (2700 mins) across Mon-Sat ordinary hours
+      const weeklyNormalMins = Math.min(monToSatNormalMins, 2700);
+      const weeklyThresholdOtMins = Math.max(0, monToSatNormalMins - 2700);
+      const totalOvertimeMins = monToSatDailyOtMins + weeklyThresholdOtMins;
 
-      const normalHours = round2(normalMins / 60);
-      const overtimeHours = round2(overtimeMins / 60);
+      const actualHours = round2(actualMins / 60);
+      const normalHours = round2(weeklyNormalMins / 60);
+      const overtimeHours = round2(totalOvertimeMins / 60);
       const sundayHours = round2(sundayMins / 60);
-      const totalHours = round2(totalMins / 60);
+      const publicHolidayHours = round2(publicHolidayMins / 60);
 
-      const adj = getWeeklyAdjustment(store, monISO, emp.id);
-      const taxiAmount = round2(taxiTrips * 10);
-      const mealAllowanceAmount = round2(mealDays * (Number(emp.dailyMealAllowance) || 0));
+      const adj = getWeeklyAdjustment(store, weekStart, emp.id);
+      const hasActivity = actualMins > 0 || nsoCount > 0 || adj.bonus > 0 || adj.mealAllowance > 0 || adj.customDeduction > 0;
 
-      rows.push({
-        employee: emp,
+      // Hide resigned staff who had zero activity in this week
+      if (emp.status === 'RESIGNED' && !hasActivity) {
+        return;
+      }
+
+      const row = {
+        employeeId: emp.id,
         empId: emp.id,
-        pilotNumber: emp.pilotNumber,
+        pilotNumber: emp.pilotNumber || '',
         fullName: emp.fullName,
-        dept: emp.dept,
+        employeeName: emp.fullName,
+        dept: emp.dept || 'UNASSIGNED',
         pnlDeptGroup: PayrollStore.getPnlDeptGroup(emp),
+        jobTitle: emp.jobTitle || emp.role || '',
         payType: emp.payType,
-        rate: emp.rate,
-        daily,
-        normalMins,
-        overtimeMins,
-        sundayMins,
-        totalMins,
+        rate: Number(emp.rate) || 0,
+        status: emp.status,
+        daily: dailyMap,
+        dailyList: dailyList,
+        actualMins,
+        actualHours,
+        normalMins: weeklyNormalMins,
         normalHours,
+        overtimeMins: totalOvertimeMins,
         overtimeHours,
+        sundayMins,
         sundayHours,
-        totalHours,
+        publicHolidayMins,
+        publicHolidayHours,
+        totalHours: actualHours,
         taxiTrips,
-        taxiAmount,
-        mealDays,
-        mealAllowanceAmount,
-        bonus: adj.bonus,
-        deduction: adj.deduction,
-        adjustmentNote: adj.note,
+        taxiAllowance: round2(taxiAllowance),
         nsoCount,
-        over11Count,
-        over55Week: totalHours > 55
-      });
+        bceaAlertCount,
+        bonus: round2(adj.bonus),
+        mealAllowance: round2(adj.mealAllowance),
+        customDeduction: round2(adj.customDeduction),
+        adjustmentNotes: adj.notes
+      };
+
+      rows.push(row);
+
+      totals.actualHours = round2(totals.actualHours + actualHours);
+      totals.normalHours = round2(totals.normalHours + normalHours);
+      totals.overtimeHours = round2(totals.overtimeHours + overtimeHours);
+      totals.sundayHours = round2(totals.sundayHours + sundayHours);
+      totals.publicHolidayHours = round2(totals.publicHolidayHours + publicHolidayHours);
+      totals.taxiTrips += taxiTrips;
+      totals.taxiAllowance = round2(totals.taxiAllowance + taxiAllowance);
+      totals.nsoAlerts += (nsoCount + bceaAlertCount);
+      totals.bonusTotal = round2(totals.bonusTotal + adj.bonus);
+      totals.mealAllowanceTotal = round2(totals.mealAllowanceTotal + adj.mealAllowance);
+      totals.customDeductionTotal = round2(totals.customDeductionTotal + adj.customDeduction);
     });
 
     rows.sort((a, b) => {
@@ -216,179 +317,174 @@
       return a.fullName.localeCompare(b.fullName);
     });
 
-    const totals = rows.reduce((acc, r) => {
-      acc.normalHours = round2(acc.normalHours + r.normalHours);
-      acc.overtimeHours = round2(acc.overtimeHours + r.overtimeHours);
-      acc.sundayHours = round2(acc.sundayHours + r.sundayHours);
-      acc.totalHours = round2(acc.totalHours + r.totalHours);
-      acc.taxiAmount = round2(acc.taxiAmount + r.taxiAmount);
-      acc.alerts += r.nsoCount + r.over11Count + (r.over55Week ? 1 : 0);
-      return acc;
-    }, {
-      normalHours: 0,
-      overtimeHours: 0,
-      sundayHours: 0,
-      totalHours: 0,
-      taxiAmount: 0,
-      alerts: 0
-    });
-
     return {
-      weekStart: monISO,
-      weekEnd: sunISO,
-      weekDays,
-      lockedCount,
+      weekStart,
+      weekEnd: weekDays[6].dateStr,
+      days: weekDays,
       rows,
       totals
     };
   }
 
   /* --------------------------------------------------------------------------
-   * 3. Monthly Hours Aggregator (for uFiling Hours Worked & Salaried Meals)
+   * 3. UI Rendering for Tab 2 (Weekly Timesheet)
    * -------------------------------------------------------------------------- */
-  function calculateMonthlyHoursSummary(monthStr, storeOverride) {
-    const store = storeOverride || PayrollStore.getActiveStore();
-    const targetMonth = (monthStr || PayrollStore.getState().activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
-    const byEmpId = {};
+  function promptWeeklyAdjustment(empId, empName, weekStart) {
+    const store = PayrollStore.getActiveStore();
+    const curr = getWeeklyAdjustment(store, weekStart, empId);
 
-    Object.keys(store.dailyLogs || {}).forEach(dateStr => {
-      if (!dateStr.startsWith(targetMonth)) return;
-      const dayLog = store.dailyLogs[dateStr];
-      if (!dayLog || !dayLog.locked || !Array.isArray(dayLog.entries)) return;
+    const bonusStr = prompt(`Weekly Bonus / Tips / Incentive (R) for ${empName}:`, curr.bonus.toFixed(2));
+    if (bonusStr === null) return;
+    const bonusVal = Math.max(0, parseFloat(bonusStr) || 0);
 
-      dayLog.entries.forEach(entry => {
-        if (!entry.employeeId) return;
-        const emp = store.employees.find(e => e.id === entry.employeeId);
-        const evaluated = global.PilotExtractor
-          ? global.PilotExtractor.evaluateDailyShiftEntry(entry, emp)
-          : entry;
-        if (evaluated.nsoFlag) return;
+    const mealStr = prompt(`Weekly Staff Meal Allowance (R) for ${empName}:`, curr.mealAllowance.toFixed(2));
+    if (mealStr === null) return;
+    const mealVal = Math.max(0, parseFloat(mealStr) || 0);
 
-        const mins = Math.max(0, Math.round(Number(evaluated.finalMins) || Math.round((Number(evaluated.decimalHours) || 0) * 60)));
-        if (mins <= 0) return;
+    const dedStr = prompt(`Other Authorized Deduction (R) for ${empName}:`, curr.customDeduction.toFixed(2));
+    if (dedStr === null) return;
+    const dedVal = Math.max(0, parseFloat(dedStr) || 0);
 
-        if (!byEmpId[entry.employeeId]) {
-          byEmpId[entry.employeeId] = {
-            totalMins: 0,
-            totalHours: 0,
-            daysWorked: 0,
-            taxiTrips: 0
-          };
-        }
-        byEmpId[entry.employeeId].totalMins += mins;
-        byEmpId[entry.employeeId].totalHours = round2(byEmpId[entry.employeeId].totalMins / 60);
-        byEmpId[entry.employeeId].daysWorked += 1;
-        if (evaluated.taxi) byEmpId[entry.employeeId].taxiTrips += 1;
-      });
+    const notesStr = prompt(`Adjustment Note (optional) for ${empName}:`, curr.notes);
+    if (notesStr === null) return;
+
+    saveWeeklyAdjustment(store, weekStart, empId, {
+      bonus: bonusVal,
+      mealAllowance: mealVal,
+      customDeduction: dedVal,
+      notes: notesStr
     });
 
-    return byEmpId;
+    PayrollStore.saveState();
+    PayrollStore.showToast(`Saved weekly adjustment for ${empName}.`, 'success');
   }
 
-  /* --------------------------------------------------------------------------
-   * 4. Tab 2: Weekly Mon-Sun Timesheet Ledger UI Rendering
-   * -------------------------------------------------------------------------- */
-  function matchesDeptFilter(dept, filterVal) {
-    if (!filterVal || filterVal === 'ALL') return true;
-    if (filterVal === 'MANAGERS') {
-      return dept === 'MANAGER_FOH' || dept === 'MANAGER_BOH' || dept === 'MANAGER_SPLIT';
-    }
-    return dept === filterVal;
-  }
-
-  function renderWeeklyTimesheetTable() {
-    const tbody = document.getElementById('timesheetTableBody');
-    const headerRow = document.getElementById('tsWeekHeaderRow');
+  function renderWeeklyTimesheet() {
+    const tbody = document.getElementById('weeklyTimesheetTableBody');
+    const thead = document.getElementById('weeklyTimesheetHeadRow');
     if (!tbody) return;
 
-    const weekStart = PayrollStore.getState().activeWeekStart;
-    const summary = calculateWeeklyTimesheet(weekStart);
-
-    // Update dynamic Mon-Sun column headers with dates & lock state
-    if (headerRow) {
-      const dayHeadersHtml = summary.weekDays.map(wd => {
-        const dayLog = PayrollStore.getActiveStore().dailyLogs[wd.dateStr];
-        const lockedIcon = (dayLog && dayLog.locked) ? '🔒' : '○';
-        return `<th class="px-2 py-2.5 text-center whitespace-nowrap">${wd.dayShort}<div class="text-[10px] font-normal text-slate-500">${lockedIcon} ${wd.shortDate}</div></th>`;
-      }).join('');
-
-      headerRow.innerHTML = `
-        <th class="px-3 py-2.5 text-left">Employee</th>
-        ${dayHeadersHtml}
-        <th class="px-2 py-2.5 text-right">Norm</th>
-        <th class="px-2 py-2.5 text-right">OT (1.5x)</th>
-        <th class="px-2 py-2.5 text-right">Sun (1.5x)</th>
-        <th class="px-2 py-2.5 text-right">Total</th>
-        <th class="px-2 py-2.5 text-right">Taxi</th>
-        <th class="px-2 py-2.5 text-right">Bonus / Ded.</th>
-      `;
-    }
+    const state = PayrollStore.getState();
+    const sheet = calculateWeeklyTimesheet(state.activeWeekStart);
 
     // Update KPI cards
-    const elActual = document.getElementById('tsTotalActual');
-    const elNorm = document.getElementById('tsTotalNormal');
-    const elOt = document.getElementById('tsTotalOvertime');
-    const elSun = document.getElementById('tsTotalSunday');
-    const elAlerts = document.getElementById('tsTotalNsoAlerts');
+    const setKpi = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setKpi('tsTotalActual', `${sheet.totals.actualHours.toFixed(2)} h`);
+    setKpi('tsTotalNormal', `${sheet.totals.normalHours.toFixed(2)} h`);
+    setKpi('tsTotalOvertime', `${sheet.totals.overtimeHours.toFixed(2)} h`);
+    setKpi('tsTotalSunday', `${sheet.totals.sundayHours.toFixed(2)} h`);
+    setKpi('tsTotalNsoAlerts', String(sheet.totals.nsoAlerts));
 
-    if (elActual) elActual.textContent = `${summary.totals.totalHours.toFixed(2)} h`;
-    if (elNorm) elNorm.textContent = `${summary.totals.normalHours.toFixed(2)} h`;
-    if (elOt) elOt.textContent = `${summary.totals.overtimeHours.toFixed(2)} h`;
-    if (elSun) elSun.textContent = `${summary.totals.sundayHours.toFixed(2)} h`;
-    if (elAlerts) elAlerts.textContent = String(summary.totals.alerts);
+    // Render interactive Mon-Sun headers with Public Holiday toggle support
+    if (thead) {
+      const dayHeadersHtml = sheet.days.map(d => {
+        const phTag = d.isPublicHoliday
+          ? '<span class="block text-[9px] font-bold text-[#7F2D2D] bg-[#FBEAEA] rounded px-1 mt-0.5">PH 2.0x</span>'
+          : (d.isSunday ? '<span class="block text-[9px] font-semibold text-[#234869]">1.5x</span>' : '');
+        const lockDot = d.isLocked
+          ? '<span class="inline-block w-1.5 h-1.5 rounded-full bg-[#3D7A5E] ml-1" title="Day Locked"></span>'
+          : '<span class="inline-block w-1.5 h-1.5 rounded-full bg-slate-300 ml-1" title="Day Open (Not Locked)"></span>';
 
+        return `
+          <th class="p-2 text-center cursor-pointer hover:bg-[#CEDDEB] select-none" data-toggle-ph-date="${d.dateStr}" title="Click to toggle Public Holiday (2.0x) status for ${d.dateStr}${d.holidayName ? ' (' + d.holidayName + ')' : ''}">
+            <div>${d.dayShort}${lockDot}</div>
+            <div class="text-[10px] font-normal text-slate-600">${d.shortDate}</div>
+            ${phTag}
+          </th>
+        `;
+      }).join('');
+
+      thead.innerHTML = `
+        <tr>
+          <th class="p-2">Employee</th>
+          ${dayHeadersHtml}
+          <th class="p-2 text-right">Normal</th>
+          <th class="p-2 text-right">OT 1.5x</th>
+          <th class="p-2 text-right">Sun 1.5x</th>
+          <th class="p-2 text-right">PH 2.0x</th>
+          <th class="p-2 text-right">Total</th>
+          <th class="p-2 text-right">Taxi (R)</th>
+          <th class="p-2 text-right">Bonus / Ded.</th>
+        </tr>
+      `;
+
+      thead.querySelectorAll('[data-toggle-ph-date]').forEach(th => {
+        th.addEventListener('click', () => {
+          toggleDatePublicHoliday(th.getAttribute('data-toggle-ph-date'));
+        });
+      });
+    }
+
+    // Apply search and department filters
     const query = (document.getElementById('tsSearchInput')?.value || '').toLowerCase().trim();
     const deptFilter = document.getElementById('tsDeptFilter')?.value || 'ALL';
 
-    const visibleRows = summary.rows.filter(r => {
-      if (!matchesDeptFilter(r.dept, deptFilter)) return false;
+    const visibleRows = sheet.rows.filter(r => {
+      if (deptFilter !== 'ALL') {
+        if (deptFilter === 'MANAGERS') {
+          if (!String(r.dept).startsWith('MANAGER')) return false;
+        } else if (r.dept !== deptFilter) {
+          return false;
+        }
+      }
       if (!query) return true;
-      return r.fullName.toLowerCase().includes(query) || String(r.pilotNumber).toLowerCase().includes(query);
+      return (
+        r.fullName.toLowerCase().includes(query) ||
+        String(r.pilotNumber).toLowerCase().includes(query) ||
+        String(r.dept).toLowerCase().includes(query)
+      );
     });
 
     if (visibleRows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="14" class="px-4 py-8 text-center text-slate-400">No weekly staff records match the current filter. Lock daily shifts in Tab 1 to populate this ledger.</td></tr>`;
+      tbody.innerHTML = '<tr><td colspan="15" class="p-6 text-center text-slate-400">No locked shifts or matching staff for this week. Lock daily POS shifts in Tab 1 first.</td></tr>';
       return;
     }
 
     tbody.innerHTML = visibleRows.map(r => {
-      const dayCells = r.daily.map(d => {
-        if (!d.locked) {
-          return `<td class="px-2 py-2 text-center text-slate-300 font-mono">-</td>`;
+      const dayCellsHtml = r.dailyList.map(dc => {
+        if (dc.nsoFlag) {
+          return `<td class="p-2 text-center font-mono text-[11px] font-bold bg-[#FBEAEA] text-[#7F2D2D]" title="${PayrollStore.escapeHtml(dc.nsoReason)}">NSO</td>`;
         }
-        if (d.nsoFlag) {
-          return `<td class="px-2 py-2 text-center font-bold text-rose-600 bg-rose-50">NSO</td>`;
+        if (dc.finalMins <= 0) {
+          return `<td class="p-2 text-center font-mono text-slate-300 ${dc.isPublicHoliday ? 'bg-[#FDF6F6]' : ''}">-</td>`;
         }
-        if (d.hours <= 0) {
-          return `<td class="px-2 py-2 text-center text-slate-400 font-mono">0.00</td>`;
-        }
-        const cellClass = d.over11Alert
-          ? 'text-amber-800 bg-amber-50 font-bold'
-          : d.isSunday
-            ? 'text-indigo-700 font-semibold'
-            : 'text-slate-800 font-mono';
-        return `<td class="px-2 py-2 text-center ${cellClass}">${d.hours.toFixed(2)}${d.taxi ? '<span class="text-[10px] text-indigo-500 ml-0.5" title="Night Taxi">T</span>' : ''}</td>`;
+        const cellBg = dc.bceaAlert
+          ? 'bg-[#FBF3E4] text-[#73511B] font-bold'
+          : (dc.isPublicHoliday ? 'bg-[#FBEAEA]/60 text-[#7F2D2D] font-semibold' : 'text-slate-800');
+        const taxiDot = dc.taxi ? '<span class="text-[9px] text-[#234869] block leading-none">+R10</span>' : '';
+        return `<td class="p-2 text-center font-mono ${cellBg}" title="${dc.bceaAlert ? 'BCEA Alert: Shift > 11h' : ''}">${dc.decimalHours.toFixed(2)}${taxiDot}</td>`;
       }).join('');
 
-      const netAdj = round2(r.bonus - r.deduction);
-      const adjLabel = netAdj === 0
-        ? '<span class="text-slate-400">R 0.00</span>'
-        : `<span class="font-semibold ${netAdj > 0 ? 'text-emerald-700' : 'text-rose-600'}">${netAdj > 0 ? '+' : ''}${PayrollStore.formatZar(netAdj)}</span>`;
+      const salaryTag = r.payType === 'MONTHLY_SALARIED'
+        ? ' <span class="px-1 py-0.5 rounded bg-[#ECEBF7] text-[#3A356B] text-[9px] font-semibold">Salaried</span>'
+        : '';
+
+      const adjSummaryParts = [];
+      if (r.bonus > 0) adjSummaryParts.push(`<span class="text-[#1E523A]">+${PayrollStore.formatZar(r.bonus)}</span>`);
+      if (r.mealAllowance > 0) adjSummaryParts.push(`<span class="text-[#234869]">+M:${PayrollStore.formatZar(r.mealAllowance)}</span>`);
+      if (r.customDeduction > 0) adjSummaryParts.push(`<span class="text-[#7F2D2D]">-${PayrollStore.formatZar(r.customDeduction)}</span>`);
+      const adjLabel = adjSummaryParts.length > 0 ? adjSummaryParts.join(' ') : 'Edit';
 
       return `
-        <tr class="hover:bg-slate-50 ${r.over55Week ? 'bg-amber-50/40' : ''}">
-          <td class="px-3 py-2 whitespace-nowrap">
-            <div class="font-semibold text-slate-900">${PayrollStore.escapeHtml(r.fullName)}</div>
-            <div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(r.dept)}${r.over55Week ? ' &bull; <span class="text-rose-600 font-bold">&gt;55h Alert</span>' : ''}</div>
+        <tr class="hover:bg-[#EDF3F8]">
+          <td class="p-2 whitespace-nowrap">
+            <div class="font-semibold text-slate-900">${r.pilotNumber ? `<span class="font-mono text-slate-500">#${PayrollStore.escapeHtml(r.pilotNumber)}</span> ` : ''}${PayrollStore.escapeHtml(r.fullName)}${salaryTag}</div>
+            <div class="text-[10px] text-slate-500">${PayrollStore.escapeHtml(r.dept)}</div>
           </td>
-          ${dayCells}
-          <td class="px-2 py-2 text-right font-mono text-emerald-700 font-semibold">${r.normalHours.toFixed(2)}</td>
-          <td class="px-2 py-2 text-right font-mono text-amber-700 font-semibold">${r.overtimeHours.toFixed(2)}</td>
-          <td class="px-2 py-2 text-right font-mono text-indigo-700 font-semibold">${r.sundayHours.toFixed(2)}</td>
-          <td class="px-2 py-2 text-right font-mono font-bold text-slate-900">${r.totalHours.toFixed(2)}</td>
-          <td class="px-2 py-2 text-right font-mono text-slate-700">${PayrollStore.formatZar(r.taxiAmount)}</td>
-          <td class="px-2 py-2 text-right whitespace-nowrap">
-            <button type="button" data-adj-emp="${PayrollStore.escapeHtml(r.empId)}" class="px-2 py-1 rounded border border-slate-200 hover:bg-slate-100 text-xs" title="Click to edit weekly bonus or deduction">${adjLabel}</button>
+          ${dayCellsHtml}
+          <td class="p-2 text-right font-mono text-slate-800">${r.normalHours.toFixed(2)}</td>
+          <td class="p-2 text-right font-mono ${r.overtimeHours > 0 ? 'font-bold text-[#73511B]' : 'text-slate-400'}">${r.overtimeHours.toFixed(2)}</td>
+          <td class="p-2 text-right font-mono ${r.sundayHours > 0 ? 'font-bold text-[#234869]' : 'text-slate-400'}">${r.sundayHours.toFixed(2)}</td>
+          <td class="p-2 text-right font-mono ${r.publicHolidayHours > 0 ? 'font-bold text-[#7F2D2D]' : 'text-slate-400'}">${r.publicHolidayHours.toFixed(2)}</td>
+          <td class="p-2 text-right font-mono font-bold text-slate-900">${r.actualHours.toFixed(2)}</td>
+          <td class="p-2 text-right font-mono ${r.taxiAllowance > 0 ? 'text-[#234869] font-semibold' : 'text-slate-400'}">${PayrollStore.formatZar(r.taxiAllowance)}</td>
+          <td class="p-2 text-right whitespace-nowrap">
+            <button type="button" data-adj-emp="${PayrollStore.escapeHtml(r.employeeId)}" data-adj-name="${PayrollStore.escapeHtml(r.fullName)}" class="px-2 py-0.5 rounded border border-[#C5D4E2] bg-white hover:bg-[#DCE7F2] text-[11px] font-semibold text-[#1E3B56]" title="${PayrollStore.escapeHtml(r.adjustmentNotes || 'Add weekly bonus, meal allowance, or deduction')}">
+              ${adjLabel}
+            </button>
           </td>
         </tr>
       `;
@@ -396,48 +492,45 @@
 
     tbody.querySelectorAll('[data-adj-emp]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const empId = btn.getAttribute('data-adj-emp');
-        const store = PayrollStore.getActiveStore();
-        const emp = store.employees.find(e => e.id === empId);
-        if (!emp) return;
-        const current = getWeeklyAdjustment(store, weekStart, empId);
-        const bonusStr = prompt(`Weekly Bonus / Tip / Incentive (R) for ${emp.fullName} (Week ${weekStart}):`, String(current.bonus));
-        if (bonusStr === null) return;
-        const dedStr = prompt(`Other Weekly Deduction (R) for ${emp.fullName} (Week ${weekStart}):`, String(current.deduction));
-        if (dedStr === null) return;
-        const noteStr = prompt(`Adjustment Note (optional):`, current.note || '');
-        setWeeklyAdjustment(store, weekStart, empId, {
-          bonus: Math.max(0, parseFloat(bonusStr) || 0),
-          deduction: Math.max(0, parseFloat(dedStr) || 0),
-          note: noteStr !== null ? noteStr.trim() : current.note
-        });
-        PayrollStore.saveState();
-        PayrollStore.showToast(`Updated weekly adjustment for ${emp.fullName}.`, 'success');
+        promptWeeklyAdjustment(
+          btn.getAttribute('data-adj-emp'),
+          btn.getAttribute('data-adj-name'),
+          sheet.weekStart
+        );
       });
     });
   }
 
-  function initHoursRulesBindings() {
-    document.getElementById('tsSearchInput')?.addEventListener('input', renderWeeklyTimesheetTable);
-    document.getElementById('tsDeptFilter')?.addEventListener('change', renderWeeklyTimesheetTable);
+  function initHoursRules() {
+    document.getElementById('tsSearchInput')?.addEventListener('input', renderWeeklyTimesheet);
+    document.getElementById('tsDeptFilter')?.addEventListener('change', renderWeeklyTimesheet);
+    document.getElementById('btnRecalcWeeklyHours')?.addEventListener('click', () => {
+      renderWeeklyTimesheet();
+      PayrollStore.showToast('Weekly timesheet recalculated.', 'info');
+    });
 
-    window.addEventListener('stateChanged', renderWeeklyTimesheetTable);
-    window.addEventListener('dayLocked', renderWeeklyTimesheetTable);
+    window.addEventListener('stateChanged', renderWeeklyTimesheet);
+    window.addEventListener('dayLocked', renderWeeklyTimesheet);
 
-    renderWeeklyTimesheetTable();
+    renderWeeklyTimesheet();
   }
 
-  global.HoursEngine = {
-    calculateWeeklyTimesheet,
-    calculateMonthlyHoursSummary,
+  const HoursApi = {
+    SA_PUBLIC_HOLIDAYS,
+    isPublicHoliday,
+    toggleDatePublicHoliday,
     getWeeklyAdjustment,
-    setWeeklyAdjustment,
-    renderWeeklyTimesheetTable
+    saveWeeklyAdjustment,
+    calculateWeeklyTimesheet,
+    renderWeeklyTimesheet
   };
 
+  global.HoursRules = HoursApi;
+  global.TimesheetEngine = HoursApi;
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initHoursRulesBindings);
+    document.addEventListener('DOMContentLoaded', initHoursRules);
   } else {
-    initHoursRulesBindings();
+    initHoursRules();
   }
 })(window);
