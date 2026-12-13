@@ -16,13 +16,14 @@
 
   const HEADER_KEYWORDS = [
     'timesheet listing', 'employee name', 'time in', 'time out',
-    'printed on', 'print date', 'date printed', 'run date',
-    ' page ', 'department :', 'job title'
+    'login date', 'logout date', 'printed on', 'print date',
+    'date printed', 'run date', ' page ', 'department :', 'job title'
   ];
 
   const NON_SHIFT_DATE_KEYWORDS = [
     'printed on', 'print date', 'date printed', 'run date',
-    'generated', 'exported', 'end date', 'until', 'thru', 'through'
+    'generated', 'exported', 'end date', 'until', 'thru', 'through',
+    'printed:'
   ];
 
   const NOISE_NAME_WORDS = new Set([
@@ -31,7 +32,8 @@
     'employee', 'name', 'time', 'in', 'out', 'hours', 'worked',
     'normal', 'ordinary', 'nso', 'nsi', 'mon', 'tue', 'wed',
     'thu', 'fri', 'sat', 'sun', 'monday', 'tuesday', 'wednesday',
-    'thursday', 'friday', 'saturday', 'am', 'pm'
+    'thursday', 'friday', 'saturday', 'am', 'pm', 'user', 'defined',
+    'login', 'logout', 'date', 'empl', 'number', 'pilot'
   ]);
 
   const MONTH_MAP = {
@@ -115,7 +117,7 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 1. PDF.js Coordinate-Based Line Reconstruction (with Kerning Gap Repair)
+   * 1. PDF.js Coordinate-Based Line Reconstruction (Tight Row & Kerning Repair)
    * -------------------------------------------------------------------------- */
   function ensurePdfJsWorker() {
     if (typeof window.pdfjsLib === 'undefined') return false;
@@ -146,7 +148,8 @@
         const y = item.transform ? item.transform[5] : 0;
         const w = Number(item.width) || 0;
 
-        let targetRow = rows.find(r => Math.abs(r.y - y) <= 3.5);
+        // 2.2pt tolerance keeps adjacent table rows separate while aligning multi-column cells
+        let targetRow = rows.find(r => Math.abs(r.y - y) <= 2.2);
         if (!targetRow) {
           targetRow = { y, cells: [] };
           rows.push(targetRow);
@@ -165,7 +168,8 @@
           } else {
             const prev = r.cells[i - 1];
             const gap = curr.x - (prev.x + prev.w);
-            const isLetterSplit = gap < 2.2 && /[A-Za-zÀ-ÿ]$/.test(prev.str) && /^[a-zà-ÿ]/.test(curr.str);
+            // Repair mid-word kerning splits (e.g., "Andisw a" -> "Andiswa", "Ngw enya" -> "Ngwenya")
+            const isLetterSplit = gap < 3.6 && /[A-Za-zÀ-ÿ]$/.test(prev.str) && /^[a-zà-ÿ]/.test(curr.str);
             joined += (isLetterSplit ? '' : ' ') + curr.str;
           }
         }
@@ -372,6 +376,7 @@
         timeIn: formatTimeTokenHHMM(punchEvents[0]?.inStr || '-'),
         timeOut: formatTimeTokenHHMM(punchEvents[punchEvents.length - 1]?.outStr || 'NSO'),
         punchesText,
+        rawEvents: punchEvents,
         rawMins: 0,
         breakMins: 0,
         breakShortfallMins: 0,
@@ -421,6 +426,7 @@
       timeIn: minsToHHMM(firstIn % 1440),
       timeOut: minsToHHMM(lastOut % 1440),
       punchesText,
+      rawEvents: punchEvents,
       rawMins,
       breakMins,
       breakShortfallMins,
@@ -472,8 +478,26 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 4. Pilot POS Line & CSV Parsers
+   * 4. Pilot POS Line & CSV Parsers (Handles Same-Date Inverted Y-Order)
    * -------------------------------------------------------------------------- */
+  function extractDatedDateTimes(line) {
+    const matches = [];
+    const rx = /\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]20\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)\b/gi;
+    let m;
+    while ((m = rx.exec(line)) !== null) {
+      const d = normalizeDateToken(m[1]);
+      const mins = parseTimeTokenToMins(m[2]);
+      if (d && mins !== null) {
+        matches.push({
+          date: d,
+          timeStr: formatTimeTokenHHMM(m[2]),
+          mins
+        });
+      }
+    }
+    return matches;
+  }
+
   function parsePilotLines(lines, fallbackDateStr) {
     let currentReportDate = fallbackDateStr || getSelectedDailyDate();
     let currentEmpMeta = null;
@@ -495,6 +519,7 @@
 
       if (SUMMARY_KEYWORDS.some(kw => lower.includes(kw))) return;
 
+      const datedTimes = extractDatedDateTimes(line);
       const timeMatches = line.match(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi) || [];
       const hasNso = /\bNSO\b/i.test(line);
       const hasNsi = /\bNSI\b/i.test(line);
@@ -517,8 +542,37 @@
         return;
       }
 
+      if (datedTimes.length >= 2 && !hasNso && !hasNsi) {
+        const rowEmp = maybeEmp || currentEmpMeta;
+        if (!rowEmp) return;
+        if (maybeEmp) currentEmpMeta = maybeEmp;
+
+        // Pair dated timestamps in groups of 2 (handles PDF rows where Logout Y is 1-2pt above Login Y)
+        for (let i = 0; i + 1 < datedTimes.length; i += 2) {
+          let t1 = datedTimes[i];
+          let t2 = datedTimes[i + 1];
+
+          // When both timestamps are on the SAME calendar date, the earlier time is always Login
+          if (t1.date === t2.date && t2.mins < t1.mins) {
+            const swap = t1;
+            t1 = t2;
+            t2 = swap;
+          }
+
+          addEvent(t1.date, rowEmp, {
+            hasNsi: false,
+            hasNso: false,
+            inStr: t1.timeStr,
+            outStr: t2.timeStr,
+            inMins: t1.mins,
+            outMins: t2.mins
+          });
+        }
+        return;
+      }
+
       if (timeMatches.length > 0 || hasNso || hasNsi) {
-        let shiftDate = (!ignoreDateOnLine && lineDate) ? lineDate : currentReportDate;
+        const shiftDate = (datedTimes[0] && datedTimes[0].date) || ((!ignoreDateOnLine && lineDate) ? lineDate : currentReportDate);
         const rowEmp = maybeEmp || currentEmpMeta;
         if (!rowEmp) return;
         if (maybeEmp) currentEmpMeta = maybeEmp;
@@ -600,6 +654,53 @@
     });
 
     return parsePilotLines(convertedLines, fallbackDateStr);
+  }
+
+  function mergeEntriesForDate(existingList, incomingList, dateStr) {
+    const mergedMap = new Map();
+
+    function keyFor(item) {
+      return String(item.empId || item.employeeId || item.pilotNumber || item.employeeName || '').trim().toLowerCase();
+    }
+
+    (existingList || []).forEach(item => {
+      mergedMap.set(keyFor(item), item);
+    });
+
+    (incomingList || []).forEach(item => {
+      const k = keyFor(item);
+      if (!mergedMap.has(k)) {
+        mergedMap.set(k, item);
+        return;
+      }
+
+      const prev = mergedMap.get(k);
+      const prevEvents = Array.isArray(prev.rawEvents) ? prev.rawEvents : [];
+      const nextEvents = Array.isArray(item.rawEvents) ? item.rawEvents : [];
+
+      if (prevEvents.length > 0 && nextEvents.length > 0) {
+        const seenSignatures = new Set(prevEvents.map(ev => `${ev.inStr}|${ev.outStr}|${ev.hasNso}|${ev.hasNsi}`));
+        const combinedEvents = prevEvents.slice();
+        nextEvents.forEach(ev => {
+          const sig = `${ev.inStr}|${ev.outStr}|${ev.hasNso}|${ev.hasNsi}`;
+          if (!seenSignatures.has(sig)) {
+            seenSignatures.add(sig);
+            combinedEvents.push(ev);
+          }
+        });
+        const reEvaluated = evaluateEmployeeDayShifts(
+          { pilotNumber: item.pilotNumber || prev.pilotNumber, rawName: item.employeeName || prev.employeeName },
+          combinedEvents,
+          dateStr
+        );
+        mergedMap.set(k, reEvaluated);
+      } else {
+        // Replace duplicate row cleanly when re-uploading the same day
+        mergedMap.set(k, item);
+      }
+    });
+
+    return Array.from(mergedMap.values());
   }
 
   /* --------------------------------------------------------------------------
@@ -963,8 +1064,7 @@
         Object.keys(extractedMap).forEach(d => {
           const list = extractedMap[d] || [];
           newlyAddedStaff += autoRegisterMissingPosEmployees(list);
-          if (!previewBuckets[d]) previewBuckets[d] = [];
-          previewBuckets[d] = previewBuckets[d].concat(list);
+          previewBuckets[d] = mergeEntriesForDate(previewBuckets[d], list, d);
           totalRows += list.length;
           datesUpdated.add(d);
         });
