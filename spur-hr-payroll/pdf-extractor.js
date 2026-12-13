@@ -1,180 +1,186 @@
 /* ============================================================================
  * pdf-extractor.js
- * Pilot POS Dropzone (PDF & CSV), PDF.js Coordinate Line Reconstruction,
- * Auto-Syncing Staff & Rates Vault, NSO/NSI Validation, Break Shortfall &
- * Night-Shift Taxi Engine, Interactive Multi-Day Pills & Daily Ledger Locking
+ * Pilot POS Timesheet PDF & CSV Parser, Coordinate Kerning Repair, Chronological
+ * Punch Pairing, Mid-Shift Tap Suppression, Day Locking & Manual Override Modal
  * ============================================================================ */
 
 (function (global) {
   'use strict';
 
-  const SUMMARY_KEYWORDS = [
-    'sub total', 'subtotal', 'grand total', 'report total',
-    'employee total', 'department total', 'total hours',
-    'total worked', 'total time'
-  ];
+  const previewBuckets = new Map(); // dateStr ('YYYY-MM-DD') -> Array<PreviewEntry>
 
-  const HEADER_KEYWORDS = [
-    'timesheet listing', 'employee name', 'time in', 'time out',
-    'login date', 'logout date', 'printed on', 'print date',
-    'date printed', 'run date', ' page ', 'department :', 'job title'
-  ];
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
 
-  const NON_SHIFT_DATE_KEYWORDS = [
-    'printed on', 'print date', 'date printed', 'run date',
-    'generated', 'exported', 'end date', 'until', 'thru', 'through',
-    'printed:'
-  ];
-
-  const NOISE_NAME_WORDS = new Set([
-    'total', 'summary', 'shift', 'break', 'overtime', 'sunday',
-    'holiday', 'timesheet', 'listing', 'report', 'department',
-    'employee', 'name', 'time', 'in', 'out', 'hours', 'worked',
-    'normal', 'ordinary', 'nso', 'nsi', 'mon', 'tue', 'wed',
-    'thu', 'fri', 'sat', 'sun', 'monday', 'tuesday', 'wednesday',
-    'thursday', 'friday', 'saturday', 'am', 'pm', 'user', 'defined',
-    'login', 'logout', 'date', 'empl', 'number', 'pilot'
-  ]);
-
-  const MONTH_MAP = {
-    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
-    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
-  };
-
-  // Uncommitted extracted days keyed by 'YYYY-MM-DD'
-  let previewBuckets = {};
-  let activePreviewDate = '';
+  function pad2(n) {
+    return String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, '0');
+  }
 
   function minsToHHMM(totalMins) {
     const mins = Math.max(0, Math.round(Number(totalMins) || 0));
     const h = Math.floor(mins / 60);
     const m = mins % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    return `${pad2(h)}:${pad2(m)}`;
   }
 
-  function parseTimeTokenToMins(token) {
-    const clean = String(token || '').trim().toUpperCase();
-    const m = clean.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
+  function clockMinsToHHMM(clockMins) {
+    const mins = ((Math.round(Number(clockMins) || 0) % 1440) + 1440) % 1440;
+    return `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
+  }
+
+  function parseTimeStrToMins(timeStr) {
+    const m = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
     if (!m) return null;
-    let hh = parseInt(m[1], 10);
+    const hh = parseInt(m[1], 10);
     const mm = parseInt(m[2], 10);
-    const ampm = m[3];
-    if (mm > 59) return null;
-    if (ampm === 'PM' && hh < 12) hh += 12;
-    if (ampm === 'AM' && hh === 12) hh = 0;
-    if (hh > 23) return null;
-    return hh * 60 + mm;
+    if (hh < 0 || hh > 29 || mm < 0 || mm > 59) return null;
+    return (hh * 60) + mm;
   }
 
-  function formatTimeTokenHHMM(token) {
-    const mins = parseTimeTokenToMins(token);
-    if (mins !== null) return minsToHHMM(mins);
-    return String(token || '').trim().replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1');
-  }
-
-  function normalizeDateToken(str) {
-    const s = String(str || '').trim();
-    let m = s.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
-    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-
-    m = s.match(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-
-    m = s.match(/\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/);
+  function normalizeDateToken(rawDate) {
+    const s = String(rawDate || '').trim();
+    let m = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
     if (m) {
-      const monKey = m[2].slice(0, 3).toLowerCase();
-      if (MONTH_MAP[monKey]) return `${m[3]}-${MONTH_MAP[monKey]}-${m[1].padStart(2, '0')}`;
+      return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+    }
+    m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (m) {
+      return `${m[3]}-${pad2(m[2])}-${pad2(m[1])}`;
     }
     return null;
   }
 
-  function formatShortPillDate(isoStr) {
-    if (!isoStr || isoStr.length < 10) return isoStr;
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const mIdx = parseInt(isoStr.slice(5, 7), 10) - 1;
-    const dd = isoStr.slice(8, 10);
-    return `${dd} ${months[mIdx] || isoStr.slice(5, 7)}`;
+  function normalizeEmployeeKeyName(name) {
+    return String(name || '')
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
-  function isNonShiftMetadataDateLine(lowerLine) {
-    if (NON_SHIFT_DATE_KEYWORDS.some(kw => lowerLine.includes(kw))) return true;
-    if (/^\s*to\s*[:\-]?\s*(20\d{2}|\d{1,2})[-/]/.test(lowerLine)) return true;
-    return false;
+  function collapseNameSpaces(name) {
+    return normalizeEmployeeKeyName(name).replace(/\s+/g, '');
   }
 
-  function getSelectedDailyDate() {
-    const inp = document.getElementById('importShiftDate');
-    return (inp && inp.value) || activePreviewDate || PayrollStore.getState().activeImportDate || PayrollStore.todayISO();
+  function matchVaultEmployee(pilotNumber, rawName, store) {
+    const emps = (store && store.employees) || [];
+    const cleanPilot = String(pilotNumber || '').trim();
+    const normName = normalizeEmployeeKeyName(rawName);
+    const collapsed = collapseNameSpaces(rawName);
+
+    if (cleanPilot) {
+      const byPilot = emps.find(e => String(e.pilotNumber || '').trim() === cleanPilot);
+      if (byPilot) return byPilot;
+    }
+    if (normName) {
+      const byExactName = emps.find(e => normalizeEmployeeKeyName(e.fullName) === normName);
+      if (byExactName) return byExactName;
+    }
+    if (collapsed && collapsed.length >= 4) {
+      const byCollapsed = emps.find(e => collapseNameSpaces(e.fullName) === collapsed);
+      if (byCollapsed) return byCollapsed;
+    }
+    return null;
   }
 
-  function setSelectedDailyDate(dateStr) {
-    if (!dateStr) return;
-    activePreviewDate = dateStr;
-    const inp = document.getElementById('importShiftDate');
-    if (inp && inp.value !== dateStr) inp.value = dateStr;
-    PayrollStore.getState().activeImportDate = dateStr;
-    PayrollStore.saveState(true);
+  function autoRegisterPosEmployee(pilotNumber, rawName, store) {
+    const existing = matchVaultEmployee(pilotNumber, rawName, store);
+    if (existing) {
+      if (pilotNumber && !existing.pilotNumber) {
+        existing.pilotNumber = String(pilotNumber).trim();
+      }
+      return existing;
+    }
+    if (!Array.isArray(store.employees)) store.employees = [];
+    const created = PayrollStore.normalizeEmployee({
+      id: PayrollStore.generateId('emp'),
+      pilotNumber: String(pilotNumber || '').trim(),
+      fullName: String(rawName || '').trim(),
+      dept: 'UNASSIGNED',
+      payType: 'WEEKLY_HOURLY',
+      rate: 0,
+      status: 'ACTIVE',
+      taxiEligible: true
+    });
+    store.employees.push(created);
+    return created;
   }
 
   /* --------------------------------------------------------------------------
-   * 1. PDF.js Coordinate-Based Line Reconstruction (Tight Row & Kerning Repair)
+   * 1. PDF.js Coordinate Reconstruction & Kerning Repair
    * -------------------------------------------------------------------------- */
-  function ensurePdfJsWorker() {
-    if (typeof window.pdfjsLib === 'undefined') return false;
-    if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+  async function extractLinesFromPdf(arrayBuffer) {
+    if (typeof pdfjsLib === 'undefined') {
+      throw new Error('PDF.js library is not loaded.');
+    }
+    if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
         'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     }
-    return true;
-  }
 
-  async function extractLinesFromPdfFile(file) {
-    if (!ensurePdfJsWorker()) {
-      throw new Error('PDF.js library is not loaded. Refresh the page.');
-    }
-    const arrayBuffer = await file.arrayBuffer();
-    const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+    const pdf = await loadingTask.promise;
     const allLines = [];
 
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
-      const textContent = await page.getTextContent();
+      const content = await page.getTextContent();
+      const items = (content.items || [])
+        .map(it => ({
+          str: String(it.str || ''),
+          x: it.transform ? Number(it.transform[4]) || 0 : 0,
+          y: it.transform ? Number(it.transform[5]) || 0 : 0,
+          w: Number(it.width) || 0
+        }))
+        .filter(it => it.str.trim().length > 0);
+
+      // Sort top-to-bottom (descending Y), then left-to-right (ascending X)
+      items.sort((a, b) => {
+        if (Math.abs(b.y - a.y) > 2.2) return b.y - a.y;
+        return a.x - b.x;
+      });
+
       const rows = [];
-
-      (textContent.items || []).forEach(item => {
-        const str = String(item.str || '').trim();
-        if (!str) return;
-        const x = item.transform ? item.transform[4] : 0;
-        const y = item.transform ? item.transform[5] : 0;
-        const w = Number(item.width) || 0;
-
-        // 2.2pt tolerance keeps adjacent table rows separate while aligning multi-column cells
-        let targetRow = rows.find(r => Math.abs(r.y - y) <= 2.2);
+      items.forEach(item => {
+        let targetRow = rows.find(r => Math.abs(r.y - item.y) <= 2.2);
         if (!targetRow) {
-          targetRow = { y, cells: [] };
+          targetRow = { y: item.y, cells: [] };
           rows.push(targetRow);
         }
-        targetRow.cells.push({ x, w, str });
+        targetRow.cells.push(item);
       });
 
       rows.sort((a, b) => b.y - a.y);
-      rows.forEach(r => {
-        r.cells.sort((a, b) => a.x - b.x);
-        let joined = '';
-        for (let i = 0; i < r.cells.length; i++) {
-          const curr = r.cells[i];
-          if (i === 0) {
-            joined = curr.str;
+
+      rows.forEach(row => {
+        row.cells.sort((a, b) => a.x - b.x);
+        let lineText = '';
+        let prev = null;
+
+        row.cells.forEach(curr => {
+          const piece = curr.str.trim();
+          if (!piece) return;
+
+          if (!prev) {
+            lineText = piece;
           } else {
-            const prev = r.cells[i - 1];
             const gap = curr.x - (prev.x + prev.w);
-            // Repair mid-word kerning splits (e.g., "Andisw a" -> "Andiswa", "Ngw enya" -> "Ngwenya")
-            const isLetterSplit = gap < 3.6 && /[A-Za-zÀ-ÿ]$/.test(prev.str) && /^[a-zà-ÿ]/.test(curr.str);
-            joined += (isLetterSplit ? '' : ' ') + curr.str;
+            const prevEndsLetter = /[A-Za-z]$/.test(prev.str.trim());
+            const currStartsLower = /^[a-z]/.test(piece);
+            // Repair mid-word kerning splits (e.g. "Andisw a" -> "Andiswa", "khw ayi" -> "khwayi")
+            const isKerningSplit =
+              (prevEndsLetter && currStartsLower && gap < 5.2) ||
+              (/[A-Za-z]$/.test(prev.str.trim()) && /^[A-Za-z]/.test(piece) && gap < 2.4);
+
+            lineText += isKerningSplit ? piece : ` ${piece}`;
           }
+          prev = curr;
+        });
+
+        if (lineText.trim()) {
+          allLines.push(lineText.trim());
         }
-        joined = joined.replace(/\s+/g, ' ').trim();
-        if (joined) allLines.push(joined);
       });
     }
 
@@ -182,1000 +188,1081 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 2. Employee Identification & Auto-Registration into Staff Vault
+   * 2. Line Classifier, Employee Extractor & Punch Tokenizer
    * -------------------------------------------------------------------------- */
-  function extractEmployeeIdentifier(line) {
+  const SUMMARY_KEYWORDS = [
+    'sub total', 'subtotal', 'grand total', 'report total', 'employee total',
+    'department total', 'total hours', 'total worked', 'total time', 'total shifts'
+  ];
+
+  const METADATA_DATE_KEYWORDS = [
+    'printed:', 'printed on', 'print date', 'date printed', 'run date',
+    'end date', 'period end', 'report period', 'to:'
+  ];
+
+  const NON_NAME_WORDS = new Set([
+    'total', 'subtotal', 'summary', 'shift', 'shifts', 'break', 'breaks',
+    'overtime', 'sunday', 'holiday', 'login', 'logout', 'time', 'date',
+    'empl', 'employee', 'number', 'pilot', 'department', 'dept', 'job',
+    'title', 'page', 'listing', 'timesheet', 'hours', 'worked', 'normal',
+    'night', 'taxi', 'nso', 'nsi', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun',
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+    'from', 'to', 'printed', 'report', 'branch', 'store'
+  ]);
+
+  function extractEmployeeFromLine(line) {
     let cleaned = String(line || '')
-      .replace(/\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
-      .replace(/\b\d{1,2}[-/](\d{1,2})[-/]20\d{2}\b/g, ' ')
-      .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2}\b/g, ' ')
-      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi, ' ')
+      .replace(/\b\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}\b/g, ' ')
+      .replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}\b/g, ' ')
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
       .replace(/\b(?:NSO|NSI)\b/gi, ' ')
-      .replace(/\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/gi, ' ')
       .replace(/\b\d+\.\d+\b/g, ' ')
-      .replace(/[|:;()[\]]/g, ' ')
+      .replace(/[|•()\[\],;:]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleaned) return null;
 
-    const numMatch = cleaned.match(/^(\d{1,5})\s*(?:-\s*)?([A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Za-zÀ-ÿ'’.-]+){1,4})$/);
+    // Pattern 1: Pilot # + Employee Name (e.g., "54 sophy khwayi" or "8 - Jan van Wyk")
+    const numMatch = cleaned.match(/^(\d{1,4})\s*(?:[-–]\s*)?([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'-]{2,45})$/);
     if (numMatch) {
-      const words = numMatch[2].split(/\s+/);
-      if (words.length >= 2 && words.length <= 5 && !words.some(w => NOISE_NAME_WORDS.has(w.toLowerCase()))) {
-        return { pilotNumber: numMatch[1], rawName: numMatch[2].trim() };
+      const pilotNumber = numMatch[1].trim();
+      const rawName = numMatch[2].replace(/\b\d+\b/g, '').replace(/\s+/g, ' ').trim();
+      const tokens = rawName.split(/\s+/).filter(Boolean);
+      if (
+        tokens.length >= 2 &&
+        tokens.length <= 5 &&
+        !tokens.some(t => NON_NAME_WORDS.has(t.toLowerCase()))
+      ) {
+        return { pilotNumber, fullName: rawName };
       }
     }
 
-    const nameMatch = cleaned.match(/^([A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Za-zÀ-ÿ'’.-]+){1,4})$/);
-    if (nameMatch) {
-      const words = nameMatch[1].split(/\s+/);
-      if (words.length >= 2 && words.length <= 5 && !words.some(w => NOISE_NAME_WORDS.has(w.toLowerCase()))) {
-        return { pilotNumber: '', rawName: nameMatch[1].trim() };
+    // Pattern 2: Standalone 2 to 5 word South African name (supports "van Wyk", "van der Merwe")
+    const plainNameMatch = cleaned.match(/^([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ\s'-]{3,45})$/);
+    if (plainNameMatch) {
+      const rawName = plainNameMatch[1].replace(/\s+/g, ' ').trim();
+      const tokens = rawName.split(/\s+/).filter(Boolean);
+      if (
+        tokens.length >= 2 &&
+        tokens.length <= 5 &&
+        !tokens.some(t => NON_NAME_WORDS.has(t.toLowerCase()))
+      ) {
+        return { pilotNumber: '', fullName: rawName };
       }
     }
 
     return null;
   }
 
-  function matchRosterEmployee(identifier, employees) {
-    if (!identifier) return null;
-    const list = employees || [];
-    const pilotNum = String(identifier.pilotNumber || '').trim();
-    const rawName = String(identifier.rawName || '').trim().toLowerCase();
+  function parsePilotLines(lines, fallbackDateIso) {
+    const rawEmployeeRecords = new Map(); // empKey -> { pilotNumber, fullName, events: [] }
+    let currentEmpKey = null;
+    let activeReportDate = fallbackDateIso || PayrollStore.todayISO();
 
-    if (pilotNum) {
-      const byPilot = list.find(e => String(e.pilotNumber || '').trim() === pilotNum);
-      if (byPilot) return byPilot;
-    }
-
-    if (rawName) {
-      const exact = list.find(e => String(e.fullName || '').trim().toLowerCase() === rawName);
-      if (exact) return exact;
-
-      const inTokens = rawName.split(/\s+/).filter(t => t.length > 1);
-      let best = null;
-      let bestScore = 0;
-      list.forEach(emp => {
-        const empTokens = String(emp.fullName || '').trim().toLowerCase().split(/\s+/).filter(t => t.length > 1);
-        const matches = inTokens.filter(t => empTokens.includes(t)).length;
-        const score = matches / Math.max(inTokens.length, empTokens.length, 1);
-        if (matches >= 2 && score > bestScore) {
-          bestScore = score;
-          best = emp;
-        }
-      });
-      if (best) return best;
-    }
-
-    return null;
-  }
-
-  function autoRegisterMissingPosEmployees(entries) {
-    const store = PayrollStore.getActiveStore();
-    if (!Array.isArray(store.employees)) store.employees = [];
-    let addedCount = 0;
-
-    entries.forEach(entry => {
-      const existing = matchRosterEmployee(
-        { pilotNumber: entry.pilotNumber, rawName: entry.employeeName },
-        store.employees
-      );
-      if (existing) {
-        entry.empId = existing.id;
-        entry.employeeId = existing.id;
-        entry.employeeName = existing.fullName;
-        entry.dept = existing.dept || entry.dept;
-        entry.taxiEligible = Boolean(existing.taxiEligible);
-        entry.taxi = !entry.nsoFlag && entry.finalMins > 0 && entry.taxiEligible && entry.taxi;
-        entry.taxiTrip = entry.taxi ? 1 : 0;
-        entry.taxiAmount = entry.taxi ? 10 : 0;
-        return;
-      }
-
-      const newEmp = PayrollStore.normalizeEmployee({
-        id: PayrollStore.generateId('emp'),
-        pilotNumber: entry.pilotNumber,
-        fullName: entry.employeeName,
-        idNumber: '',
-        jobTitle: '',
-        dept: 'UNASSIGNED',
-        payType: 'WEEKLY_HOURLY',
-        rate: 0,
-        monthlyMealAllowance: 0,
-        dailyMealAllowance: 0,
-        startDate: entry.date || PayrollStore.todayISO(),
-        status: 'ACTIVE',
-        taxiEligible: true,
-        uifExempt: false
-      });
-
-      store.employees.push(newEmp);
-      entry.empId = newEmp.id;
-      entry.employeeId = newEmp.id;
-      addedCount++;
-    });
-
-    if (addedCount > 0) {
-      PayrollStore.saveState();
-    }
-    return addedCount;
-  }
-
-  /* --------------------------------------------------------------------------
-   * 3. Shift Calculation & Re-Evaluation Engine
-   * -------------------------------------------------------------------------- */
-  function evaluateEmployeeDayShifts(meta, punchEvents, dateStr) {
-    const store = PayrollStore.getActiveStore();
-    const emp = matchRosterEmployee(meta, store.employees || []);
-    const employeeName = emp ? emp.fullName : (meta.rawName || `POS #${meta.pilotNumber}`);
-    const pilotNumber = (emp && emp.pilotNumber) || meta.pilotNumber || '';
-    const dept = (emp && emp.dept) || 'UNASSIGNED';
-    const taxiEligible = emp ? Boolean(emp.taxiEligible) : true;
-
-    let nsoFlag = false;
-    let nsoReason = '';
-    const validPairs = [];
-    const punchLabels = [];
-
-    for (let idx = 0; idx < punchEvents.length; idx++) {
-      const ev = punchEvents[idx];
-      const cleanIn = formatTimeTokenHHMM(ev.inStr || '-');
-      const cleanOut = formatTimeTokenHHMM(ev.outStr || 'NSO');
-      punchLabels.push(`${cleanIn}–${cleanOut}`);
-
-      if (ev.hasNsi) {
-        nsoFlag = true;
-        nsoReason = `NSI (Missing Clock-In on shift ${idx + 1})`;
-        continue;
-      }
-      if (ev.hasNso || ev.inMins === null || ev.outMins === null) {
-        nsoFlag = true;
-        nsoReason = `NSO (Missing Clock-Out on shift ${idx + 1})`;
-        continue;
-      }
-
-      let inM = ev.inMins;
-      let outM = ev.outMins;
-
-      if (outM < inM) {
-        if (outM <= 60) {
-          outM += 1440;
-        } else {
-          nsoFlag = true;
-          nsoReason = 'NSO (Next-day logout > 01:00 AM)';
-          continue;
-        }
-      }
-
-      const segDur = outM - inM;
-      if (segDur < 5) continue;
-      validPairs.push({ inM, outM, dur: segDur });
-    }
-
-    if (!nsoFlag && validPairs.length === 0) {
-      nsoFlag = true;
-      nsoReason = 'NSO (No valid >=5m shift)';
-    }
-
-    const punchesText = punchLabels.join(' | ');
-
-    if (nsoFlag) {
-      const partialMins = validPairs.reduce((s, p) => s + p.dur, 0);
-      if (partialMins > 0) {
-        nsoReason += ` [${minsToHHMM(partialMins)} completed]`;
-      }
-      return PayrollStore.normalizeShiftEntry({
-        id: PayrollStore.generateId('shf'),
-        date: dateStr,
-        empId: emp ? emp.id : '',
-        employeeId: emp ? emp.id : '',
-        pilotNumber,
-        employeeName,
-        dept,
-        timeIn: formatTimeTokenHHMM(punchEvents[0]?.inStr || '-'),
-        timeOut: formatTimeTokenHHMM(punchEvents[punchEvents.length - 1]?.outStr || 'NSO'),
-        punchesText,
-        rawEvents: punchEvents,
-        rawMins: 0,
-        breakMins: 0,
-        breakShortfallMins: 0,
-        finalMins: 0,
-        hours: 0,
-        decimalHours: 0,
-        nsoFlag: true,
-        nsoReason,
-        partialMins,
-        bceaAlert: false,
-        taxiEligible,
-        taxi: false,
-        taxiTrip: 0,
-        taxiAmount: 0,
-        manualOverride: false,
-        locked: false
-      }, store.employees);
-    }
-
-    validPairs.sort((a, b) => a.inM - b.inM);
-    const rawMins = validPairs.reduce((s, p) => s + p.dur, 0);
-
-    let breakMins = 0;
-    for (let i = 1; i < validPairs.length; i++) {
-      const gap = validPairs[i].inM - validPairs[i - 1].outM;
-      if (gap > 0) breakMins += gap;
-    }
-
-    const requiredBreakMins = rawMins > 600 ? 60 : (rawMins >= 480 ? 30 : 0);
-    const breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
-    const finalMins = Math.max(0, rawMins - breakShortfallMins);
-    const hours = Math.round((finalMins / 60) * 100) / 100;
-
-    const firstIn = validPairs[0].inM;
-    const lastOut = validPairs[validPairs.length - 1].outM;
-    const bceaAlert = finalMins > 660;
-    const qualifiesTaxi = taxiEligible && lastOut > 1080;
-
-    return PayrollStore.normalizeShiftEntry({
-      id: PayrollStore.generateId('shf'),
-      date: dateStr,
-      empId: emp ? emp.id : '',
-      employeeId: emp ? emp.id : '',
-      pilotNumber,
-      employeeName,
-      dept,
-      timeIn: minsToHHMM(firstIn % 1440),
-      timeOut: minsToHHMM(lastOut % 1440),
-      punchesText,
-      rawEvents: punchEvents,
-      rawMins,
-      breakMins,
-      breakShortfallMins,
-      finalMins,
-      hours,
-      decimalHours: hours,
-      nsoFlag: false,
-      nsoReason: '',
-      partialMins: 0,
-      bceaAlert,
-      taxiEligible,
-      taxi: qualifiesTaxi,
-      taxiTrip: qualifiesTaxi ? 1 : 0,
-      taxiAmount: qualifiesTaxi ? 10 : 0,
-      manualOverride: false,
-      locked: false
-    }, store.employees);
-  }
-
-  function evaluateDailyShiftEntry(entry, emp) {
-    const e = Object.assign({}, entry);
-    const taxiEligible = emp ? Boolean(emp.taxiEligible) : (e.taxiEligible !== false);
-    const nsoFlag = Boolean(e.nsoFlag);
-    const finalMins = nsoFlag ? 0 : Math.max(0, Math.round(Number(e.finalMins != null ? e.finalMins : (Number(e.hours || e.decimalHours || 0) * 60)) || 0));
-    const decHours = nsoFlag ? 0 : Math.round((finalMins / 60) * 100) / 100;
-    const outMins = parseTimeTokenToMins(e.timeOut);
-    const isPostMidnightOut = outMins !== null && outMins <= 60 && e.timeIn && parseTimeTokenToMins(e.timeIn) > 720;
-    const after1800 = (outMins !== null && outMins > 1080) || isPostMidnightOut || Boolean(e.taxi || Number(e.taxiTrip) > 0);
-    const qualifiesTaxi = !nsoFlag && finalMins > 0 && taxiEligible && after1800;
-
-    return Object.assign(e, {
-      empId: (emp && emp.id) || e.empId || e.employeeId || '',
-      employeeId: (emp && emp.id) || e.employeeId || e.empId || '',
-      employeeName: (emp && emp.fullName) || e.employeeName || '',
-      dept: (emp && emp.dept) || e.dept || 'UNASSIGNED',
-      timeIn: formatTimeTokenHHMM(e.timeIn),
-      timeOut: formatTimeTokenHHMM(e.timeOut),
-      punchesText: String(e.punchesText || '').replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1'),
-      finalMins,
-      hours: decHours,
-      decimalHours: decHours,
-      nsoFlag,
-      bceaAlert: !nsoFlag && finalMins > 660,
-      taxiEligible,
-      taxi: qualifiesTaxi,
-      taxiTrip: qualifiesTaxi ? 1 : 0,
-      taxiAmount: qualifiesTaxi ? 10 : 0
-    });
-  }
-
-  /* --------------------------------------------------------------------------
-   * 4. Pilot POS Line & CSV Parsers (Handles Same-Date Inverted Y-Order)
-   * -------------------------------------------------------------------------- */
-  function extractDatedDateTimes(line) {
-    const matches = [];
-    const rx = /\b(20\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]20\d{2})\s+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)\b/gi;
-    let m;
-    while ((m = rx.exec(line)) !== null) {
-      const d = normalizeDateToken(m[1]);
-      const mins = parseTimeTokenToMins(m[2]);
-      if (d && mins !== null) {
-        matches.push({
-          date: d,
-          timeStr: formatTimeTokenHHMM(m[2]),
-          mins
+    function getOrCreateRecord(pilotNumber, fullName) {
+      const key = pilotNumber
+        ? `P:${pilotNumber}`
+        : `N:${collapseNameSpaces(fullName)}`;
+      if (!rawEmployeeRecords.has(key)) {
+        rawEmployeeRecords.set(key, {
+          pilotNumber: pilotNumber || '',
+          fullName: fullName || '',
+          events: []
         });
+      } else {
+        const rec = rawEmployeeRecords.get(key);
+        if (pilotNumber && !rec.pilotNumber) rec.pilotNumber = pilotNumber;
+        if (fullName && fullName.length > rec.fullName.length) rec.fullName = fullName;
       }
-    }
-    return matches;
-  }
-
-  function parsePilotLines(lines, fallbackDateStr) {
-    let currentReportDate = fallbackDateStr || getSelectedDailyDate();
-    let currentEmpMeta = null;
-    const grouped = new Map();
-
-    function addEvent(dateStr, empMeta, eventObj) {
-      const empKey = (empMeta.pilotNumber || empMeta.rawName || 'UNKNOWN').toLowerCase();
-      const bucketKey = `${dateStr}__${empKey}`;
-      if (!grouped.has(bucketKey)) {
-        grouped.set(bucketKey, { dateStr, empMeta, events: [] });
-      }
-      grouped.get(bucketKey).events.push(eventObj);
+      return key;
     }
 
     lines.forEach(rawLine => {
       const line = String(rawLine || '').trim();
       if (!line) return;
-      const lower = ` ${line.toLowerCase()} `;
+      const lower = line.toLowerCase();
 
-      if (SUMMARY_KEYWORDS.some(kw => lower.includes(kw))) return;
-
-      const datedTimes = extractDatedDateTimes(line);
-      const timeMatches = line.match(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi) || [];
-      const hasNso = /\bNSO\b/i.test(line);
-      const hasNsi = /\bNSI\b/i.test(line);
-      const ignoreDateOnLine = isNonShiftMetadataDateLine(lower);
-
-      if (timeMatches.length === 0 && !hasNso && !hasNsi && HEADER_KEYWORDS.some(kw => lower.includes(kw))) {
-        const hdrDate = normalizeDateToken(line);
-        if (hdrDate && !ignoreDateOnLine) currentReportDate = hdrDate;
+      // 1. Discard summary / subtotal lines BEFORE checking timestamps
+      if (SUMMARY_KEYWORDS.some(kw => lower.includes(kw))) {
         return;
       }
 
-      const lineDate = normalizeDateToken(line);
-      if (lineDate && timeMatches.length === 0 && !hasNso && !hasNsi && !ignoreDateOnLine) {
-        currentReportDate = lineDate;
-      }
-
-      const maybeEmp = extractEmployeeIdentifier(line);
-      if (maybeEmp && timeMatches.length === 0 && !hasNso && !hasNsi) {
-        currentEmpMeta = maybeEmp;
+      // 2. Ignore metadata lines (Print Date, End Date, etc.)
+      if (METADATA_DATE_KEYWORDS.some(kw => lower.includes(kw))) {
         return;
       }
 
-      if (datedTimes.length >= 2 && !hasNso && !hasNsi) {
-        const rowEmp = maybeEmp || currentEmpMeta;
-        if (!rowEmp) return;
-        if (maybeEmp) currentEmpMeta = maybeEmp;
+      // Capture report shift date header if present on a single-date header line
+      const datedTimes = [];
+      const datedRegex = /(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})\s+(\d{1,2}:\d{2}(?::\d{2})?)/g;
+      let dm;
+      while ((dm = datedRegex.exec(line)) !== null) {
+        const dIso = normalizeDateToken(dm[1]);
+        const mins = parseTimeStrToMins(dm[2]);
+        if (dIso && mins !== null) {
+          datedTimes.push({ date: dIso, mins, hhmm: clockMinsToHHMM(mins) });
+        }
+      }
 
-        // Pair dated timestamps in groups of 2 (handles PDF rows where Logout Y is 1-2pt above Login Y)
-        for (let i = 0; i + 1 < datedTimes.length; i += 2) {
-          let t1 = datedTimes[i];
-          let t2 = datedTimes[i + 1];
+      const lineWithoutDated = line.replace(datedRegex, ' ');
+      const standaloneTimes = [];
+      const timeRegex = /\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g;
+      let tm;
+      while ((tm = timeRegex.exec(lineWithoutDated)) !== null) {
+        const mins = parseTimeStrToMins(tm[1]);
+        if (mins !== null) {
+          standaloneTimes.push({ mins, hhmm: clockMinsToHHMM(mins) });
+        }
+      }
 
-          // When both timestamps are on the SAME calendar date, the earlier time is always Login
-          if (t1.date === t2.date && t2.mins < t1.mins) {
-            const swap = t1;
-            t1 = t2;
-            t2 = swap;
-          }
+      const hasNsoToken = /\bNSO\b/i.test(line);
+      const hasNsiToken = /\bNSI\b/i.test(line);
+      const totalTimestamps = datedTimes.length + standaloneTimes.length;
 
-          addEvent(t1.date, rowEmp, {
-            hasNsi: false,
-            hasNso: false,
-            inStr: t1.timeStr,
-            outStr: t2.timeStr,
+      // Update active report date from header lines like "Date: 2026/12/05" or "From: 2026/12/05"
+      if (totalTimestamps === 0 && !hasNsoToken && !hasNsiToken) {
+        const hdrDateMatch = line.match(/\b(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})\b/);
+        if (hdrDateMatch && !lower.includes('to:') && !lower.includes('end')) {
+          const parsedHdrDate = normalizeDateToken(hdrDateMatch[1]);
+          if (parsedHdrDate) activeReportDate = parsedHdrDate;
+        }
+      }
+
+      // Check if this line declares or includes an employee name
+      const empFound = extractEmployeeFromLine(line);
+      if (empFound) {
+        currentEmpKey = getOrCreateRecord(empFound.pilotNumber, empFound.fullName);
+      }
+
+      if (totalTimestamps === 0 && !hasNsoToken && !hasNsiToken) {
+        return;
+      }
+      if (!currentEmpKey) return;
+
+      const rec = rawEmployeeRecords.get(currentEmpKey);
+
+      // Case A: Explicit NSI (Missing Clock-In)
+      if (hasNsiToken) {
+        const refDate = (datedTimes[0] && datedTimes[0].date) || activeReportDate;
+        const outObj = datedTimes[0] || standaloneTimes[0] || null;
+        rec.events.push({
+          date: refDate,
+          type: 'NSI',
+          inMins: outObj ? outObj.mins : 0,
+          outMins: outObj ? outObj.mins : null,
+          inStr: 'NSI',
+          outStr: outObj ? outObj.hhmm : 'NSO'
+        });
+        return;
+      }
+
+      // Case B: Dated timestamps (YYYY/MM/DD HH:MM:SS)
+      if (datedTimes.length >= 2) {
+        let t1 = datedTimes[0];
+        let t2 = datedTimes[1];
+
+        // Same-date Y-order inversion fix (Logout printed 1-2pt higher than Login)
+        if (t1.date === t2.date && t2.mins < t1.mins) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+
+        if (t1.date === t2.date) {
+          rec.events.push({
+            date: t1.date,
+            type: 'SHIFT',
             inMins: t1.mins,
-            outMins: t2.mins
+            outMins: t2.mins,
+            inStr: t1.hhmm,
+            outStr: t2.hhmm
+          });
+        } else {
+          const nextExpectedDate = PayrollStore.addDaysISO(t1.date, 1);
+          if (t2.date === nextExpectedDate && t2.mins <= 60) {
+            rec.events.push({
+              date: t1.date,
+              type: 'SHIFT',
+              inMins: t1.mins,
+              outMins: t2.mins + 1440,
+              inStr: t1.hhmm,
+              outStr: `${t2.hhmm}+1d`
+            });
+          } else {
+            rec.events.push({
+              date: t1.date,
+              type: 'NSO_NEXT_DAY',
+              inMins: t1.mins,
+              outMins: null,
+              inStr: t1.hhmm,
+              outStr: 'NSO'
+            });
+          }
+        }
+        return;
+      }
+
+      if (datedTimes.length === 1) {
+        const t1 = datedTimes[0];
+        rec.events.push({
+          date: t1.date,
+          type: 'NSO',
+          inMins: t1.mins,
+          outMins: null,
+          inStr: t1.hhmm,
+          outStr: 'NSO'
+        });
+        return;
+      }
+
+      // Case C: Standalone HH:MM / HH:MM:SS timestamps on a single-day report
+      if (standaloneTimes.length >= 2) {
+        const t1 = standaloneTimes[0];
+        const t2 = standaloneTimes[1];
+        if (t2.mins >= t1.mins) {
+          rec.events.push({
+            date: activeReportDate,
+            type: 'SHIFT',
+            inMins: t1.mins,
+            outMins: t2.mins,
+            inStr: t1.hhmm,
+            outStr: t2.hhmm
+          });
+        } else if (t2.mins <= 60) {
+          rec.events.push({
+            date: activeReportDate,
+            type: 'SHIFT',
+            inMins: t1.mins,
+            outMins: t2.mins + 1440,
+            inStr: t1.hhmm,
+            outStr: `${t2.hhmm}+1d`
+          });
+        } else {
+          rec.events.push({
+            date: activeReportDate,
+            type: 'NSO_NEXT_DAY',
+            inMins: t1.mins,
+            outMins: null,
+            inStr: t1.hhmm,
+            outStr: 'NSO'
           });
         }
         return;
       }
 
-      if (timeMatches.length > 0 || hasNso || hasNsi) {
-        const shiftDate = (datedTimes[0] && datedTimes[0].date) || ((!ignoreDateOnLine && lineDate) ? lineDate : currentReportDate);
-        const rowEmp = maybeEmp || currentEmpMeta;
-        if (!rowEmp) return;
-        if (maybeEmp) currentEmpMeta = maybeEmp;
-
-        // Attach wrapped post-midnight clock-out (<= 01:00 AM) to prior night's open NSO shift
-        if (timeMatches.length === 1 && !hasNso && !hasNsi) {
-          const singleOutMins = parseTimeTokenToMins(timeMatches[0]);
-          if (singleOutMins !== null && singleOutMins <= 60) {
-            const prevDateStr = PayrollStore.addDaysISO(shiftDate, -1);
-            const empKey = (rowEmp.pilotNumber || rowEmp.rawName || 'UNKNOWN').toLowerCase();
-            const prevGroup = grouped.get(`${prevDateStr}__${empKey}`);
-            if (prevGroup && prevGroup.events.length > 0) {
-              const lastEv = prevGroup.events[prevGroup.events.length - 1];
-              if (lastEv.hasNso && lastEv.inMins !== null && lastEv.inMins > 720) {
-                lastEv.hasNso = false;
-                lastEv.outStr = formatTimeTokenHHMM(timeMatches[0]);
-                lastEv.outMins = singleOutMins;
-                return;
-              }
-            }
-          }
-        }
-
-        if (hasNsi) {
-          addEvent(shiftDate, rowEmp, {
-            hasNsi: true,
-            hasNso: false,
-            inStr: 'NSI',
-            outStr: timeMatches[0] ? formatTimeTokenHHMM(timeMatches[0]) : '-',
-            inMins: null,
-            outMins: timeMatches[0] ? parseTimeTokenToMins(timeMatches[0]) : null
-          });
-          return;
-        }
-
-        if (hasNso || timeMatches.length === 1) {
-          addEvent(shiftDate, rowEmp, {
-            hasNsi: false,
-            hasNso: true,
-            inStr: timeMatches[0] ? formatTimeTokenHHMM(timeMatches[0]) : '-',
-            outStr: 'NSO',
-            inMins: timeMatches[0] ? parseTimeTokenToMins(timeMatches[0]) : null,
-            outMins: null
-          });
-          return;
-        }
-
-        addEvent(shiftDate, rowEmp, {
-          hasNsi: false,
-          hasNso: false,
-          inStr: formatTimeTokenHHMM(timeMatches[0]),
-          outStr: formatTimeTokenHHMM(timeMatches[1]),
-          inMins: parseTimeTokenToMins(timeMatches[0]),
-          outMins: parseTimeTokenToMins(timeMatches[1])
+      if (standaloneTimes.length === 1) {
+        const t1 = standaloneTimes[0];
+        rec.events.push({
+          date: activeReportDate,
+          type: 'NSO',
+          inMins: t1.mins,
+          outMins: null,
+          inStr: t1.hhmm,
+          outStr: 'NSO'
         });
       }
     });
 
-    const resultsByDate = {};
-    grouped.forEach(group => {
-      const entry = evaluateEmployeeDayShifts(group.empMeta, group.events, group.dateStr);
-      if (!resultsByDate[group.dateStr]) resultsByDate[group.dateStr] = [];
-      resultsByDate[group.dateStr].push(entry);
-    });
+    // Attach wrapped post-midnight clock-outs (<= 01:00 AM) on date D+1 to open evening shift on date D
+    rawEmployeeRecords.forEach(rec => {
+      const byDate = new Map();
+      rec.events.forEach(ev => {
+        if (!byDate.has(ev.date)) byDate.set(ev.date, []);
+        byDate.get(ev.date).push(ev);
+      });
 
-    return resultsByDate;
-  }
+      const sortedDates = Array.from(byDate.keys()).sort();
+      for (let i = 0; i < sortedDates.length - 1; i++) {
+        const d1 = sortedDates[i];
+        const d2 = PayrollStore.addDaysISO(d1, 1);
+        if (!byDate.has(d2)) continue;
 
-  function parseCsvText(csvText, fallbackDateStr) {
-    const rawLines = String(csvText || '').replace(/^\uFEFF/, '').split(/\r?\n/);
-    const convertedLines = [];
+        const evs1 = byDate.get(d1);
+        const evs2 = byDate.get(d2);
+        const openNight = evs1.find(e => e.type === 'NSO' && e.inMins >= 900); // >= 15:00
+        const earlyOutIdx = evs2.findIndex(e => e.type === 'NSO' && e.inMins <= 60); // <= 01:00 AM
 
-    rawLines.forEach(line => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      const cols = trimmed.match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g) || trimmed.split(',');
-      const joined = cols.map(c => c.replace(/^"|"$/g, '').trim()).filter(Boolean).join(' ');
-      if (joined) convertedLines.push(joined);
-    });
-
-    return parsePilotLines(convertedLines, fallbackDateStr);
-  }
-
-  function mergeEntriesForDate(existingList, incomingList, dateStr) {
-    const mergedMap = new Map();
-
-    function keyFor(item) {
-      return String(item.empId || item.employeeId || item.pilotNumber || item.employeeName || '').trim().toLowerCase();
-    }
-
-    (existingList || []).forEach(item => {
-      mergedMap.set(keyFor(item), item);
-    });
-
-    (incomingList || []).forEach(item => {
-      const k = keyFor(item);
-      if (!mergedMap.has(k)) {
-        mergedMap.set(k, item);
-        return;
+        if (openNight && earlyOutIdx >= 0) {
+          const earlyOut = evs2.splice(earlyOutIdx, 1)[0];
+          openNight.type = 'SHIFT';
+          openNight.outMins = earlyOut.inMins + 1440;
+          openNight.outStr = `${earlyOut.inStr}+1d`;
+        }
       }
 
-      const prev = mergedMap.get(k);
-      const prevEvents = Array.isArray(prev.rawEvents) ? prev.rawEvents : [];
-      const nextEvents = Array.isArray(item.rawEvents) ? item.rawEvents : [];
-
-      if (prevEvents.length > 0 && nextEvents.length > 0) {
-        const seenSignatures = new Set(prevEvents.map(ev => `${ev.inStr}|${ev.outStr}|${ev.hasNso}|${ev.hasNsi}`));
-        const combinedEvents = prevEvents.slice();
-        nextEvents.forEach(ev => {
-          const sig = `${ev.inStr}|${ev.outStr}|${ev.hasNso}|${ev.hasNsi}`;
-          if (!seenSignatures.has(sig)) {
-            seenSignatures.add(sig);
-            combinedEvents.push(ev);
-          }
-        });
-        const reEvaluated = evaluateEmployeeDayShifts(
-          { pilotNumber: item.pilotNumber || prev.pilotNumber, rawName: item.employeeName || prev.employeeName },
-          combinedEvents,
-          dateStr
-        );
-        mergedMap.set(k, reEvaluated);
-      } else {
-        // Replace duplicate row cleanly when re-uploading the same day
-        mergedMap.set(k, item);
-      }
+      rec.events = [];
+      byDate.forEach(list => rec.events.push(...list));
     });
 
-    return Array.from(mergedMap.values());
+    return rawEmployeeRecords;
   }
 
   /* --------------------------------------------------------------------------
-   * 5. Preview Table, KPIs & Interactive Extracted Day Pills
+   * 3. CSV Support (Pilot POS CSV Exports)
    * -------------------------------------------------------------------------- */
-  function updateQueueControls() {
-    const extractedDates = Object.keys(previewBuckets)
-      .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
-      .sort();
+  function parsePilotCsv(csvText, fallbackDateIso) {
+    const lines = String(csvText || '')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map(l => l.replace(/,/g, ' ').replace(/"/g, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    return parsePilotLines(lines, fallbackDateIso);
+  }
 
-    const badge = document.getElementById('queuedDaysBadge');
-    const commitAllBtn = document.getElementById('btnCommitAllDays');
+  /* --------------------------------------------------------------------------
+   * 4. Shift Evaluation Engine (Chronological Sort, <5m Filter, Mid-Shift NSO
+   *    Suppression, Break Shortfalls & R10 Night Shift Allowance)
+   * -------------------------------------------------------------------------- */
+  function evaluateEmployeeDayEntry(emp, dateStr, rawEvents) {
+    // 1. Sort ALL events chronologically by inMins ascending (fixes 16:05-NSO appearing before 08:03-14:57)
+    const sorted = (rawEvents || [])
+      .slice()
+      .sort((a, b) => (a.inMins - b.inMins) || ((a.outMins || a.inMins) - (b.outMins || b.inMins)));
 
-    if (badge) {
-      if (extractedDates.length > 0) {
-        badge.classList.remove('hidden', 'rounded-full');
-        badge.classList.add('inline-flex', 'flex-wrap', 'items-center', 'gap-1.5', 'rounded-md');
+    // 2. Deduplicate identical events and filter micro-punches (< 5 minutes)
+    const deduped = [];
+    sorted.forEach(ev => {
+      if (ev.type === 'SHIFT' && ev.outMins !== null) {
+        const dur = ev.outMins - ev.inMins;
+        if (dur < 5) {
+          // Ignore accidental micro-punches shorter than 5 minutes (e.g., 08:20-08:23)
+          return;
+        }
+      }
+      const isDup = deduped.some(
+        prev =>
+          prev.type === ev.type &&
+          Math.abs(prev.inMins - ev.inMins) <= 1 &&
+          ((prev.outMins === null && ev.outMins === null) ||
+            (prev.outMins !== null && ev.outMins !== null && Math.abs(prev.outMins - ev.outMins) <= 1))
+      );
+      if (!isDup) {
+        deduped.push(Object.assign({}, ev));
+      }
+    });
 
-        const pillsHtml = extractedDates.map(d => {
-          const isViewing = d === activePreviewDate;
-          const cnt = previewBuckets[d].length;
-          const pillCls = isViewing
-            ? 'bg-[#4B6B88] text-white border-[#3D5973]'
-            : 'bg-white text-slate-800 border-[#D6C3A1] hover:bg-[#F5E9D3]';
+    const closedShifts = deduped.filter(e => e.type === 'SHIFT' && e.outMins !== null && e.outMins > e.inMins);
 
-          return `
-            <span class="inline-flex items-center rounded border text-[11px] font-semibold overflow-hidden ${pillCls}">
-              <button type="button" data-select-preview-date="${d}" class="px-2 py-0.5 cursor-pointer" title="Click to preview ${d}">
-                ${formatShortPillDate(d)} (${cnt})
-              </button>
-              <button type="button" data-drop-preview-date="${d}" class="px-1.5 py-0.5 border-l ${isViewing ? 'border-[#6484A1] hover:bg-[#3D5973]' : 'border-[#E6D7BC] hover:bg-[#FBEAEA] hover:text-[#7F2D2D]'}" title="Remove ${d} from extracted batch">&times;</button>
-            </span>
-          `;
-        }).join('');
+    // 3. Suppress accidental mid-shift NSO scanner taps occurring INSIDE an already-closed shift
+    //    or duplicate rapid-fire NSO taps within 5 minutes of each other
+    const meaningfulEvents = [];
+    let lastOrphanNsoMins = null;
 
-        badge.innerHTML = `<span class="text-[11px] font-bold text-[#73511B]">${extractedDates.length} day${extractedDates.length === 1 ? '' : 's'} extracted:</span> ${pillsHtml}`;
+    deduped.forEach(ev => {
+      if (ev.type === 'SHIFT') {
+        meaningfulEvents.push(ev);
+        return;
+      }
 
-        badge.querySelectorAll('[data-select-preview-date]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const target = btn.getAttribute('data-select-preview-date');
-            setSelectedDailyDate(target);
-            renderDailyPreview(target);
-          });
-        });
+      // Check if this orphan NSO tap occurred inside (or within 5m of) a valid closed shift on the same day
+      const insideClosedShift = closedShifts.some(
+        cs => ev.inMins >= (cs.inMins - 5) && ev.inMins <= (cs.outMins + 5)
+      );
+      if (insideClosedShift) {
+        return;
+      }
 
-        badge.querySelectorAll('[data-drop-preview-date]').forEach(btn => {
-          btn.addEventListener('click', e => {
-            e.stopPropagation();
-            const target = btn.getAttribute('data-drop-preview-date');
-            delete previewBuckets[target];
-            const remaining = Object.keys(previewBuckets)
-              .filter(k => Array.isArray(previewBuckets[k]) && previewBuckets[k].length > 0)
-              .sort();
-            const nextDate = remaining[0] || getSelectedDailyDate();
-            setSelectedDailyDate(nextDate);
-            renderDailyPreview(nextDate);
-            PayrollStore.showToast(`Removed ${target} from extracted preview.`, 'info');
-          });
-        });
-      } else {
-        badge.classList.add('hidden');
-        badge.innerHTML = '';
+      // Collapse repeated accidental scanner taps within 5 minutes (e.g., 16:06, 16:07, 16:09)
+      if (lastOrphanNsoMins !== null && Math.abs(ev.inMins - lastOrphanNsoMins) <= 5) {
+        return;
+      }
+      lastOrphanNsoMins = ev.inMins;
+      meaningfulEvents.push(ev);
+    });
+
+    // 4. Calculate completed shift minutes & breaks
+    let completedRawMins = 0;
+    let breakMins = 0;
+    let maxOutMins = 0;
+
+    for (let i = 0; i < closedShifts.length; i++) {
+      const seg = closedShifts[i];
+      completedRawMins += (seg.outMins - seg.inMins);
+      if (seg.outMins > maxOutMins) maxOutMins = seg.outMins;
+      if (i > 0) {
+        const gap = seg.inMins - closedShifts[i - 1].outMins;
+        if (gap > 0) breakMins += gap;
       }
     }
 
-    if (commitAllBtn) {
-      commitAllBtn.disabled = extractedDates.length === 0;
-      commitAllBtn.textContent = extractedDates.length > 0
-        ? `Lock All Extracted Days (${extractedDates.length})`
-        : 'Lock All Extracted Days';
+    const punchesText = meaningfulEvents.length > 0
+      ? meaningfulEvents.map(e => `${e.inStr}–${e.outStr}`).join(' | ')
+      : 'No valid punches (>5m)';
+
+    // 5. Check for genuine unclosed NSO / NSI shifts outside completed windows
+    const nsoIndex = meaningfulEvents.findIndex(e => e.type !== 'SHIFT');
+    if (nsoIndex >= 0) {
+      const badEv = meaningfulEvents[nsoIndex];
+      const shiftNum = nsoIndex + 1;
+      let reason = `NSO (Missing Clock-Out on shift ${shiftNum})`;
+      if (badEv.type === 'NSI') {
+        reason = `NSI (Missing Clock-In on shift ${shiftNum})`;
+      } else if (badEv.type === 'NSO_NEXT_DAY') {
+        reason = `NSO (Next-day logout > 01:00 AM on shift ${shiftNum})`;
+      }
+      if (completedRawMins > 0) {
+        reason += ` [${minsToHHMM(completedRawMins)} completed]`;
+      }
+
+      return {
+        date: dateStr,
+        empId: emp.id,
+        employeeId: emp.id,
+        pilotNumber: emp.pilotNumber,
+        employeeName: emp.fullName,
+        dept: emp.dept,
+        rawEvents: meaningfulEvents,
+        closedShifts,
+        punchesText,
+        rawMins: 0,
+        breakMins: 0,
+        requiredBreakMins: 0,
+        breakShortfallMins: 0,
+        finalMins: 0,
+        hours: 0,
+        decimalHours: 0,
+        nsoFlag: true,
+        nsoReason: reason,
+        taxi: false,
+        taxiTrip: 0,
+        taxiAmount: 0,
+        bceaAlert: false
+      };
     }
+
+    // 6. All shifts valid & closed: apply Sectoral Determination 14 break shortfalls & R10 Night Taxi
+    const requiredBreakMins = completedRawMins > 600 ? 60 : completedRawMins >= 480 ? 30 : 0;
+    const breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
+    const finalMins = Math.max(0, completedRawMins - breakShortfallMins);
+    const decimalHours = round2(finalMins / 60);
+    const taxiEligible = emp.taxiEligible !== false;
+    const earnsTaxi = taxiEligible && finalMins > 0 && maxOutMins > 1080; // > 18:00
+    const bceaAlert = finalMins > 660; // > 11.00h
+
+    return {
+      date: dateStr,
+      empId: emp.id,
+      employeeId: emp.id,
+      pilotNumber: emp.pilotNumber,
+      employeeName: emp.fullName,
+      dept: emp.dept,
+      rawEvents: meaningfulEvents,
+      closedShifts,
+      punchesText,
+      rawMins: completedRawMins,
+      breakMins,
+      requiredBreakMins,
+      breakShortfallMins,
+      finalMins,
+      hours: decimalHours,
+      decimalHours,
+      nsoFlag: false,
+      nsoReason: '',
+      taxi: earnsTaxi,
+      taxiTrip: earnsTaxi ? 1 : 0,
+      taxiAmount: earnsTaxi ? 10 : 0,
+      bceaAlert
+    };
   }
 
-  function updateDailyKpis(rows) {
-    const list = Array.isArray(rows) ? rows : [];
-    const nsoCount = list.filter(r => r.nsoFlag).length;
-    const breakDedCount = list.filter(r => !r.nsoFlag && (Number(r.breakShortfallMins) || 0) > 0).length;
-    const lateCount = list.filter(r => !r.nsoFlag && (r.taxi || Number(r.taxiTrip) > 0)).length;
-    const payableDec = list.reduce((sum, r) => sum + (r.nsoFlag ? 0 : (Number(r.hours) || 0)), 0);
+  /* --------------------------------------------------------------------------
+   * 5. Bucket Management & Preview Table Rendering
+   * -------------------------------------------------------------------------- */
+  function mergeRecordsIntoPreview(rawEmployeeRecords) {
+    const store = PayrollStore.getActiveStore();
+    let addedDays = new Set();
 
-    const setVal = (id, val) => {
+    rawEmployeeRecords.forEach(rec => {
+      const emp = autoRegisterPosEmployee(rec.pilotNumber, rec.fullName, store);
+
+      const eventsByDate = new Map();
+      rec.events.forEach(ev => {
+        if (!eventsByDate.has(ev.date)) eventsByDate.set(ev.date, []);
+        eventsByDate.get(ev.date).push(ev);
+      });
+
+      eventsByDate.forEach((dayEvents, dIso) => {
+        if (!previewBuckets.has(dIso)) {
+          previewBuckets.set(dIso, []);
+        }
+        const bucket = previewBuckets.get(dIso);
+        const existingIdx = bucket.findIndex(
+          item =>
+            item.empId === emp.id ||
+            (emp.pilotNumber && String(item.pilotNumber) === String(emp.pilotNumber)) ||
+            collapseNameSpaces(item.employeeName) === collapseNameSpaces(emp.fullName)
+        );
+
+        const combinedRawEvents = existingIdx >= 0
+          ? [...(bucket[existingIdx].rawEvents || []), ...dayEvents]
+          : dayEvents;
+
+        const evaluated = evaluateEmployeeDayEntry(emp, dIso, combinedRawEvents);
+        if (existingIdx >= 0) {
+          bucket[existingIdx] = evaluated;
+        } else {
+          bucket.push(evaluated);
+        }
+        addedDays.add(dIso);
+      });
+    });
+
+    const sortedDates = Array.from(previewBuckets.keys()).sort();
+    const state = PayrollStore.getState();
+    if (addedDays.size > 0) {
+      const firstNewDate = Array.from(addedDays).sort()[0];
+      state.activeImportDate = firstNewDate;
+      state.activeWeekStart = PayrollStore.getMondayOfWeek(firstNewDate);
+      state.activePayrollMonth = state.activeWeekStart.slice(0, 7);
+    } else if (sortedDates.length > 0 && !previewBuckets.has(state.activeImportDate)) {
+      state.activeImportDate = sortedDates[0];
+    }
+
+    PayrollStore.saveState();
+    renderPreviewUI();
+  }
+
+  function syncPreviewWithVault() {
+    const store = PayrollStore.getActiveStore();
+    previewBuckets.forEach((entries, dIso) => {
+      entries.forEach((entry, idx) => {
+        const matched = matchVaultEmployee(entry.pilotNumber, entry.employeeName, store);
+        if (matched) {
+          entry.empId = matched.id;
+          entry.employeeId = matched.id;
+          entry.pilotNumber = matched.pilotNumber || entry.pilotNumber;
+          entry.employeeName = matched.fullName || entry.employeeName;
+          entry.dept = matched.dept;
+          if (!entry.manualOverride && Array.isArray(entry.rawEvents)) {
+            entries[idx] = evaluateEmployeeDayEntry(matched, dIso, entry.rawEvents);
+          } else {
+            const earnsTaxi = matched.taxiEligible !== false && !entry.nsoFlag && entry.finalMins > 0 && entry.taxi;
+            entry.taxi = earnsTaxi;
+            entry.taxiTrip = earnsTaxi ? 1 : 0;
+            entry.taxiAmount = earnsTaxi ? 10 : 0;
+          }
+        }
+      });
+    });
+  }
+
+  function formatPillDate(isoStr) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dd = isoStr.slice(8, 10);
+    const mon = months[parseInt(isoStr.slice(5, 7), 10) - 1] || '';
+    return `${dd} ${mon}`;
+  }
+
+  function renderPreviewUI() {
+    syncPreviewWithVault();
+
+    const state = PayrollStore.getState();
+    const store = PayrollStore.getActiveStore();
+    const activeDate = state.activeImportDate || PayrollStore.todayISO();
+
+    const dateInput = document.getElementById('importShiftDate');
+    if (dateInput && dateInput.value !== activeDate) {
+      dateInput.value = activeDate;
+    }
+
+    // Render Extracted Day Pills
+    const sortedDates = Array.from(previewBuckets.keys()).sort();
+    const pillsWrap = document.getElementById('extractedDaysPills') || document.getElementById('extractedDaysBar');
+    if (pillsWrap) {
+      if (sortedDates.length === 0) {
+        pillsWrap.innerHTML = '<span class="text-xs text-slate-400">No days queued in preview</span>';
+      } else {
+        pillsWrap.innerHTML = `
+          <span class="text-xs font-semibold text-slate-600 mr-1">${sortedDates.length} day${sortedDates.length > 1 ? 's' : ''} extracted:</span>
+          ${sortedDates
+            .map(dIso => {
+              const count = (previewBuckets.get(dIso) || []).length;
+              const isSelected = dIso === activeDate;
+              const pillCls = isSelected
+                ? 'bg-[#2B4660] text-white border-[#1E3347]'
+                : 'bg-white text-slate-700 border-[#C5D4E2] hover:bg-[#EDF3F8]';
+              return `
+                <span class="inline-flex items-center rounded border text-xs font-semibold overflow-hidden ${pillCls}">
+                  <button type="button" data-pick-day="${dIso}" class="px-2.5 py-1 cursor-pointer">${formatPillDate(dIso)} (${count})</button>
+                  <button type="button" data-drop-day="${dIso}" class="px-1.5 py-1 opacity-75 hover:opacity-100 border-l border-current/20 cursor-pointer" title="Remove day">&times;</button>
+                </span>
+              `;
+            })
+            .join('')}
+        `;
+
+        pillsWrap.querySelectorAll('[data-pick-day]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const dIso = btn.getAttribute('data-pick-day');
+            state.activeImportDate = dIso;
+            state.activeWeekStart = PayrollStore.getMondayOfWeek(dIso);
+            state.activePayrollMonth = state.activeWeekStart.slice(0, 7);
+            PayrollStore.saveState();
+            renderPreviewUI();
+          });
+        });
+
+        pillsWrap.querySelectorAll('[data-drop-day]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const dIso = btn.getAttribute('data-drop-day');
+            previewBuckets.delete(dIso);
+            const rem = Array.from(previewBuckets.keys()).sort();
+            if (rem.length > 0 && state.activeImportDate === dIso) {
+              state.activeImportDate = rem[0];
+            }
+            renderPreviewUI();
+          });
+        });
+      }
+    }
+
+    const lockAllBtn = document.getElementById('btnLockAllDays');
+    if (lockAllBtn) {
+      lockAllBtn.textContent = `Lock All Extracted Days (${sortedDates.length})`;
+    }
+
+    // Active day entries (from preview bucket, or fallback to locked dailyLogs if preview empty)
+    let entries = previewBuckets.get(activeDate);
+    let viewingLockedLedger = false;
+    if (!entries && store.dailyLogs && store.dailyLogs[activeDate] && Array.isArray(store.dailyLogs[activeDate].entries)) {
+      entries = store.dailyLogs[activeDate].entries;
+      viewingLockedLedger = Boolean(store.dailyLogs[activeDate].locked);
+    }
+    entries = (entries || []).slice().sort((a, b) => {
+      const pA = parseInt(a.pilotNumber, 10);
+      const pB = parseInt(b.pilotNumber, 10);
+      if (!isNaN(pA) && !isNaN(pB) && pA !== pB) return pA - pB;
+      return String(a.employeeName || '').localeCompare(String(b.employeeName || ''));
+    });
+
+    // Update KPI Cards
+    const nsoCount = entries.filter(e => e.nsoFlag).length;
+    const shortfallCount = entries.filter(e => !e.nsoFlag && (e.breakShortfallMins || 0) > 0).length;
+    const nightCount = entries.filter(e => !e.nsoFlag && e.taxi).length;
+    const payableSum = entries.reduce((acc, e) => round2(acc + (e.nsoFlag ? 0 : Number(e.decimalHours || e.hours || 0))), 0);
+
+    const setTxt = (id, val) => {
       const el = document.getElementById(id);
       if (el) el.textContent = val;
     };
+    setTxt('kpiExtractedCount', String(entries.length));
+    setTxt('kpiNsoCount', String(nsoCount));
+    setTxt('kpiBreakShortfalls', String(shortfallCount));
+    setTxt('kpiNightShifts', String(nightCount));
+    setTxt('kpiPayableHours', payableSum.toFixed(2));
 
-    setVal('statExtractedCount', String(list.length));
-    setVal('statNsoCount', String(nsoCount));
-    setVal('statBreakDedCount', String(breakDedCount));
-    setVal('statLateCount', String(lateCount));
-    setVal('statPayableDec', payableDec.toFixed(2));
-  }
-
-  function getActiveDayRows(targetDate) {
-    const store = PayrollStore.getActiveStore();
-    if (Array.isArray(previewBuckets[targetDate])) {
-      return { rows: previewBuckets[targetDate], isFromLedger: false };
-    }
-    const ledgerObj = store.dailyLogs && store.dailyLogs[targetDate];
-    if (ledgerObj && Array.isArray(ledgerObj.entries)) {
-      return { rows: ledgerObj.entries, isFromLedger: Boolean(ledgerObj.locked) };
-    }
-    return { rows: [], isFromLedger: false };
-  }
-
-  function renderDailyPreview(dateStr) {
-    const targetDate = dateStr || activePreviewDate || getSelectedDailyDate();
-    activePreviewDate = targetDate;
-
-    updateQueueControls();
-
-    const tbody = document.getElementById('pdfPreviewTableBody');
+    const tbody = document.getElementById('auditPreviewBody');
     if (!tbody) return;
 
-    const store = PayrollStore.getActiveStore();
-    const { rows, isFromLedger } = getActiveDayRows(targetDate);
-    updateDailyKpis(rows);
-
-    if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="12" class="p-6 text-center text-slate-400">No shifts loaded for ${PayrollStore.escapeHtml(targetDate)}. Click or drop Pilot POS PDF/CSV files above.</td></tr>`;
+    if (entries.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="12" class="p-8 text-center text-slate-400">Drop a Pilot POS Timesheet PDF or CSV above to audit shifts for ${PayrollStore.escapeHtml(activeDate)}.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = rows.map((r, idx) => {
-      const empId = r.empId || r.employeeId;
-      const matchedEmp = empId ? (store.employees || []).find(e => e.id === empId) : null;
-      const incompleteProfile = matchedEmp && (!matchedEmp.idNumber || !(Number(matchedEmp.rate) > 0) || matchedEmp.dept === 'UNASSIGNED');
+    tbody.innerHTML = entries
+      .map(entry => {
+        const emp = matchVaultEmployee(entry.pilotNumber, entry.employeeName, store);
+        const normDept = PayrollStore.normalizeDeptCode((emp && emp.dept) || entry.dept);
+        const deptLabel = PayrollStore.getDeptLabel(normDept);
+        const missingSetup = !emp || normDept === 'UNASSIGNED' || !emp.idNumber || !(Number(emp.rate) > 0);
 
-      const profileHtml = matchedEmp
-        ? `<div class="font-semibold text-slate-900">${PayrollStore.escapeHtml(matchedEmp.fullName)}</div><div class="text-[10px] text-slate-500">${PayrollStore.escapeHtml(matchedEmp.dept)}${incompleteProfile ? ' • <span class="text-[#73511B] font-semibold">Set ID/Rate in Tab 3</span>' : ''}</div>`
-        : '<span class="text-[#7F2D2D] font-semibold">Unmatched</span>';
+        const profileSub = missingSetup
+          ? `<div class="text-[10px] font-semibold text-[#7F2D2D]">${PayrollStore.escapeHtml(deptLabel.toUpperCase())} &bull; Set ID/Rate in Tab 3</div>`
+          : `<div class="text-[10px] font-semibold text-[#1E523A]">${PayrollStore.escapeHtml(deptLabel)} &bull; ${PayrollStore.formatZar(emp.rate)}</div>`;
 
-      const punchesDisplay = String(
-        r.punchesText || `${formatTimeTokenHHMM(r.timeIn || '-')}–${formatTimeTokenHHMM(r.timeOut || '-')}`
-      ).replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1');
+        let statusHtml = '<span class="inline-block px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">Valid Shift</span>';
+        if (entry.nsoFlag) {
+          statusHtml = `<span class="inline-block px-2 py-0.5 rounded-full bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">${PayrollStore.escapeHtml(entry.nsoReason || 'NSO Void')}</span>`;
+        } else if (entry.bceaAlert) {
+          statusHtml = '<span class="inline-block px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] text-[10px] font-semibold">BCEA &gt;11.00h</span>';
+        } else if (entry.manualOverride) {
+          statusHtml = '<span class="inline-block px-2 py-0.5 rounded-full bg-[#E8F1FA] text-[#1E3B56] text-[10px] font-semibold">Manual Override</span>';
+        } else if (viewingLockedLedger) {
+          statusHtml = '<span class="inline-block px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">Locked in Ledger</span>';
+        }
 
-      let auditBadge = '<span class="px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] border border-[#BFE0CF] text-[10px] font-semibold">Valid</span>';
-      if (r.nsoFlag) {
-        auditBadge = `<span class="px-2 py-0.5 rounded-full bg-[#FBEAEA] text-[#7F2D2D] border border-[#E7BDBD] text-[10px] font-semibold">${PayrollStore.escapeHtml(r.nsoReason || 'NSO Void')}</span>`;
-      } else if (r.bceaAlert) {
-        auditBadge = '<span class="px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] border border-[#EAD6B3] text-[10px] font-semibold">BCEA &gt;11h</span>';
-      } else if (r.breakShortfallMins > 0) {
-        auditBadge = `<span class="px-2 py-0.5 rounded-full bg-[#FBF3E4] text-[#73511B] border border-[#EAD6B3] text-[10px] font-semibold">Break -${r.breakShortfallMins}m</span>`;
-      }
+        const rowBg = entry.nsoFlag ? 'bg-[#FDF6F6] hover:bg-[#FBEAEA]/60' : 'hover:bg-[#EDF3F8]';
+        const taxiHtml = !entry.nsoFlag && entry.taxi
+          ? '<span class="px-1.5 py-0.5 rounded bg-[#E8F1FA] text-[#1E3B56] font-mono font-bold text-[10px]">R10</span>'
+          : '<span class="text-slate-300">-</span>';
 
-      if (r.manualOverride) {
-        auditBadge += ' <span class="px-1.5 py-0.5 rounded bg-[#ECEBF7] text-[#3A356B] text-[10px] font-semibold">Edited</span>';
-      }
-      if (isFromLedger || r.locked) {
-        auditBadge += ' <span class="px-1.5 py-0.5 rounded bg-[#DCE7F2] text-[#1E3B56] text-[10px] font-semibold">LOCKED</span>';
-      }
+        return `
+          <tr class="${rowBg}">
+            <td class="p-2 font-mono text-slate-600">${PayrollStore.escapeHtml(entry.pilotNumber || '-')}</td>
+            <td class="p-2 text-slate-800">${PayrollStore.escapeHtml(entry.employeeName)}</td>
+            <td class="p-2">
+              <div class="font-bold text-slate-900">${PayrollStore.escapeHtml((emp && emp.fullName) || entry.employeeName)}</div>
+              ${profileSub}
+            </td>
+            <td class="p-2 font-mono text-xs text-slate-800">${PayrollStore.escapeHtml(entry.punchesText || '-')}</td>
+            <td class="p-2 text-right font-mono text-slate-700">${minsToHHMM(entry.rawMins)}</td>
+            <td class="p-2 text-right font-mono text-slate-600">${minsToHHMM(entry.breakMins)}</td>
+            <td class="p-2 text-right font-mono ${entry.breakShortfallMins > 0 ? 'text-[#73511B] font-bold' : 'text-slate-500'}">${entry.breakShortfallMins || 0}m</td>
+            <td class="p-2 text-right font-mono font-bold text-slate-900">${minsToHHMM(entry.finalMins)}</td>
+            <td class="p-2 text-right font-mono font-bold text-slate-900">${Number(entry.decimalHours || entry.hours || 0).toFixed(2)}</td>
+            <td class="p-2 text-center">${taxiHtml}</td>
+            <td class="p-2">${statusHtml}</td>
+            <td class="p-2">
+              <button type="button" data-override-emp="${PayrollStore.escapeHtml(entry.empId)}" class="px-2.5 py-1 rounded border border-[#C5D4E2] bg-white hover:bg-[#DCE7F2] text-xs font-semibold text-slate-800 cursor-pointer">Override</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
 
-      return `
-        <tr class="hover:bg-[#EDF3F8]">
-          <td class="p-2 font-mono text-slate-600">${PayrollStore.escapeHtml(r.pilotNumber || '-')}</td>
-          <td class="p-2 text-slate-700">${PayrollStore.escapeHtml(r.employeeName)}</td>
-          <td class="p-2">${profileHtml}</td>
-          <td class="p-2 font-mono text-slate-700">${PayrollStore.escapeHtml(punchesDisplay)}</td>
-          <td class="p-2 text-right font-mono text-slate-600">${minsToHHMM(r.rawMins)}</td>
-          <td class="p-2 text-right font-mono text-slate-600">${minsToHHMM(r.breakMins)}</td>
-          <td class="p-2 text-right font-mono text-[#73511B]">${r.breakShortfallMins ? `-${r.breakShortfallMins}m` : '0m'}</td>
-          <td class="p-2 text-right font-mono font-semibold text-slate-900">${minsToHHMM(r.finalMins)}</td>
-          <td class="p-2 text-right font-mono font-bold text-slate-900">${Number(r.hours || 0).toFixed(2)}</td>
-          <td class="p-2 text-center font-mono font-semibold ${r.taxi ? 'text-[#234869]' : 'text-slate-400'}">${r.taxi ? 'R 10.00' : '-'}</td>
-          <td class="p-2">${auditBadge}</td>
-          <td class="p-2 whitespace-nowrap">
-            <button type="button" data-override-idx="${idx}" class="px-2 py-0.5 rounded border border-[#C5D4E2] bg-white hover:bg-[#DCE7F2] text-[11px] font-semibold text-[#1E3B56]">Override</button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    tbody.querySelectorAll('[data-override-idx]').forEach(btn => {
+    tbody.querySelectorAll('[data-override-emp]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const idx = parseInt(btn.getAttribute('data-override-idx'), 10);
-        const item = rows[idx];
-        if (!item) return;
-
-        const hint = item.partialMins > 0 ? ` (Completed segment: ${(item.partialMins / 60).toFixed(2)}h)` : '';
-        const val = prompt(
-          `Manual override for ${item.employeeName} (${targetDate})${hint}:\nEnter decimal hours (e.g. 8.5), HH:MM (e.g. 08:30), or NSO to void:`,
-          item.nsoFlag ? (item.partialMins > 0 ? (item.partialMins / 60).toFixed(2) : 'NSO') : Number(item.hours || 0).toFixed(2)
-        );
-        if (val === null) return;
-        const trimmed = val.trim().toUpperCase();
-
-        if (trimmed === 'NSO' || trimmed === 'NSI') {
-          item.nsoFlag = true;
-          item.nsoReason = `${trimmed} (Manual Void)`;
-          item.finalMins = 0;
-          item.hours = 0;
-          item.decimalHours = 0;
-          item.taxi = false;
-          item.taxiTrip = 0;
-          item.taxiAmount = 0;
-          item.bceaAlert = false;
-        } else {
-          let mins = null;
-          if (/^\d{1,2}:\d{2}$/.test(trimmed)) {
-            const [hh, mm] = trimmed.split(':').map(Number);
-            mins = hh * 60 + mm;
-          } else {
-            const dec = parseFloat(trimmed);
-            if (!isNaN(dec) && dec >= 0) {
-              mins = Math.round(dec * 60);
-            }
-          }
-          if (mins !== null) {
-            item.nsoFlag = false;
-            item.nsoReason = '';
-            item.rawMins = mins;
-            item.breakShortfallMins = 0;
-            item.finalMins = mins;
-            item.hours = Math.round((mins / 60) * 100) / 100;
-            item.decimalHours = item.hours;
-            item.bceaAlert = mins > 660;
-            const outM = parseTimeTokenToMins(item.timeOut);
-            const qualifiesTaxi = item.taxiEligible !== false && mins > 0 && outM !== null && (outM > 1080 || outM <= 60);
-            item.taxi = qualifiesTaxi;
-            item.taxiTrip = qualifiesTaxi ? 1 : 0;
-            item.taxiAmount = qualifiesTaxi ? 10 : 0;
-          }
-        }
-
-        item.manualOverride = true;
-
-        if (isFromLedger && store.dailyLogs[targetDate]) {
-          store.dailyLogs[targetDate].entries = rows.map(r => PayrollStore.normalizeShiftEntry(Object.assign({}, r, { date: targetDate, locked: true }), store.employees));
-          PayrollStore.saveState();
-          PayrollStore.emitDayLocked(targetDate, true);
-        } else {
-          previewBuckets[targetDate] = rows;
-        }
-
-        renderDailyPreview(targetDate);
-        PayrollStore.showToast(`Updated shift override for ${item.employeeName}.`, 'success');
+        openOverrideModal(activeDate, btn.getAttribute('data-override-emp'));
       });
     });
   }
 
   /* --------------------------------------------------------------------------
-   * 6. Locking & Discarding Preview Days into Unified Store Ledger
+   * 6. Manual Shift / NSO Override Modal (Self-Contained & 1-Click Recovery)
    * -------------------------------------------------------------------------- */
-  function commitDateToLedger(targetDate, silent) {
+  function openOverrideModal(dateStr, empId) {
     const store = PayrollStore.getActiveStore();
-    const { rows } = getActiveDayRows(targetDate);
+    const bucket = previewBuckets.get(dateStr) || (store.dailyLogs[dateStr] && store.dailyLogs[dateStr].entries) || [];
+    const entry = bucket.find(e => e.empId === empId);
+    if (!entry) return;
 
-    if (!rows || rows.length === 0) {
-      if (!silent) PayrollStore.showToast(`No shift rows to lock for ${targetDate}.`, 'warning');
-      return 0;
+    let modal = document.getElementById('dynamicOverrideModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'dynamicOverrideModal';
+      modal.className = 'fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4';
+      document.body.appendChild(modal);
     }
 
-    if (!store.dailyLogs) store.dailyLogs = {};
+    const firstShift = (entry.closedShifts && entry.closedShifts[0]) || (entry.rawEvents && entry.rawEvents[0]) || null;
+    const defaultIn = firstShift ? firstShift.inStr : '08:00';
+    const defaultOut = firstShift && firstShift.outStr && firstShift.outStr !== 'NSO'
+      ? firstShift.outStr.replace('+1d', '')
+      : '17:00';
 
-    const lockedEntries = rows.map(r => PayrollStore.normalizeShiftEntry(
-      Object.assign({}, r, { date: targetDate, locked: true }),
-      store.employees
-    ));
+    const completedMins = (entry.closedShifts || []).reduce((sum, s) => sum + Math.max(0, s.outMins - s.inMins), 0);
+    const quickAcceptBtn = entry.nsoFlag && completedMins > 0
+      ? `<button type="button" id="btnAcceptCompletedShifts" class="w-full mb-3 px-3 py-2 rounded bg-[#1E523A] hover:bg-[#163E2B] text-white text-xs font-bold cursor-pointer">1-Click Accept Completed Shift(s): ${minsToHHMM(completedMins)} (${round2(completedMins / 60).toFixed(2)}h)</button>`
+      : '';
 
-    store.dailyLogs[targetDate] = {
-      dateStr: targetDate,
-      locked: true,
-      lockedAt: new Date().toISOString(),
-      entries: lockedEntries
+    modal.innerHTML = `
+      <div class="bg-white border border-[#C5D4E2] rounded-xl shadow-xl max-w-md w-full p-5 text-xs text-slate-800">
+        <div class="flex justify-between items-start border-b border-slate-200 pb-2.5 mb-3">
+          <div>
+            <div class="text-sm font-bold text-slate-900">Override Daily Shift — ${PayrollStore.escapeHtml(entry.employeeName)}</div>
+            <div class="text-[11px] text-slate-500">Shift Date: <span class="font-mono">${PayrollStore.escapeHtml(dateStr)}</span> &bull; Current: <span class="font-mono">${PayrollStore.escapeHtml(entry.punchesText)}</span></div>
+          </div>
+          <button type="button" id="btnCloseDynOverride" class="text-slate-400 hover:text-slate-700 text-lg font-bold leading-none cursor-pointer">&times;</button>
+        </div>
+
+        ${quickAcceptBtn}
+
+        <div class="grid grid-cols-2 gap-3 mb-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Time In (HH:MM)</label>
+            <input type="time" id="dynOvTimeIn" value="${defaultIn}" class="w-full border border-[#C5D4E2] rounded px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Time Out (HH:MM)</label>
+            <input type="time" id="dynOvTimeOut" value="${defaultOut}" class="w-full border border-[#C5D4E2] rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mb-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Unpaid Break (Mins)</label>
+            <input type="number" id="dynOvBreakMins" min="0" max="180" step="5" value="${entry.breakMins || 0}" class="w-full border border-[#C5D4E2] rounded px-2.5 py-1.5 font-mono" />
+          </div>
+          <div class="flex items-end pb-1.5">
+            <label class="inline-flex items-center gap-2 font-semibold text-[#7F2D2D] cursor-pointer">
+              <input type="checkbox" id="dynOvVoidNso" ${entry.nsoFlag ? 'checked' : ''} />
+              Void Day as NSO (0.00h)
+            </label>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" id="btnCancelDynOverride" class="px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold cursor-pointer">Cancel</button>
+          <button type="button" id="btnApplyDynOverride" class="px-3.5 py-1.5 rounded bg-[#3D5973] hover:bg-[#2C4257] text-white font-semibold cursor-pointer">Apply Override</button>
+        </div>
+      </div>
+    `;
+    modal.classList.remove('hidden');
+
+    const close = () => modal.classList.add('hidden');
+    document.getElementById('btnCloseDynOverride')?.addEventListener('click', close);
+    document.getElementById('btnCancelDynOverride')?.addEventListener('click', close);
+
+    const saveUpdatedEntry = updated => {
+      if (previewBuckets.has(dateStr)) {
+        const list = previewBuckets.get(dateStr);
+        const idx = list.findIndex(x => x.empId === empId);
+        if (idx >= 0) list[idx] = updated;
+      }
+      if (store.dailyLogs && store.dailyLogs[dateStr] && Array.isArray(store.dailyLogs[dateStr].entries)) {
+        const idx = store.dailyLogs[dateStr].entries.findIndex(x => x.empId === empId);
+        if (idx >= 0) {
+          store.dailyLogs[dateStr].entries[idx] = PayrollStore.normalizeShiftEntry(
+            Object.assign({}, updated, { locked: Boolean(store.dailyLogs[dateStr].locked) }),
+            store.employees
+          );
+          PayrollStore.saveState();
+        }
+      }
+      close();
+      renderPreviewUI();
+      PayrollStore.showToast(`Updated shift override for ${entry.employeeName}.`, 'success');
     };
 
-    delete previewBuckets[targetDate];
-
-    if (!silent) {
-      const remaining = Object.keys(previewBuckets)
-        .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
-        .sort();
-      const nextDate = remaining[0] || targetDate;
-
-      PayrollStore.saveState();
-      PayrollStore.emitDayLocked(targetDate, true);
-      setSelectedDailyDate(nextDate);
-      renderDailyPreview(nextDate);
-      PayrollStore.showToast(`Locked ${lockedEntries.length} shift(s) for ${targetDate} into the payroll ledger.`, 'success');
-    }
-
-    return lockedEntries.length;
-  }
-
-  function commitAllQueuedDays() {
-    const queuedDates = Object.keys(previewBuckets).filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0).sort();
-    if (queuedDates.length === 0) {
-      PayrollStore.showToast('No extracted days to lock.', 'warning');
-      return;
-    }
-
-    let totalShifts = 0;
-    queuedDates.forEach(d => {
-      totalShifts += commitDateToLedger(d, true);
+    document.getElementById('btnAcceptCompletedShifts')?.addEventListener('click', () => {
+      const emp = matchVaultEmployee(entry.pilotNumber, entry.employeeName, store) || {
+        id: entry.empId,
+        pilotNumber: entry.pilotNumber,
+        fullName: entry.employeeName,
+        dept: entry.dept,
+        taxiEligible: true
+      };
+      const cleanShifts = (entry.closedShifts || []).slice();
+      const evaluated = evaluateEmployeeDayEntry(emp, dateStr, cleanShifts);
+      evaluated.manualOverride = true;
+      saveUpdatedEntry(evaluated);
     });
 
-    PayrollStore.getState().activeWeekStart = PayrollStore.getMondayOfWeek(queuedDates[0]);
-    PayrollStore.getState().activePayrollMonth = queuedDates[0].slice(0, 7);
+    document.getElementById('btnApplyDynOverride')?.addEventListener('click', () => {
+      const isVoid = Boolean(document.getElementById('dynOvVoidNso')?.checked);
+      const tInStr = document.getElementById('dynOvTimeIn')?.value || '08:00';
+      const tOutStr = document.getElementById('dynOvTimeOut')?.value || '17:00';
+      const brkMins = Math.max(0, parseInt(document.getElementById('dynOvBreakMins')?.value, 10) || 0);
+      const emp = matchVaultEmployee(entry.pilotNumber, entry.employeeName, store) || {
+        id: entry.empId,
+        pilotNumber: entry.pilotNumber,
+        fullName: entry.employeeName,
+        dept: entry.dept,
+        taxiEligible: true
+      };
 
-    PayrollStore.saveState();
-    queuedDates.forEach(d => PayrollStore.emitDayLocked(d, true));
-    renderDailyPreview(activePreviewDate || queuedDates[0]);
-    PayrollStore.showToast(`Locked ${totalShifts} shift(s) across ${queuedDates.length} day(s) into the payroll ledger.`, 'success');
-  }
-
-  function discardCurrentDayPreview() {
-    const targetDate = activePreviewDate || getSelectedDailyDate();
-    const store = PayrollStore.getActiveStore();
-
-    if (previewBuckets[targetDate]) {
-      delete previewBuckets[targetDate];
-      const remaining = Object.keys(previewBuckets)
-        .filter(k => Array.isArray(previewBuckets[k]) && previewBuckets[k].length > 0)
-        .sort();
-      const nextDate = remaining[0] || targetDate;
-      setSelectedDailyDate(nextDate);
-      renderDailyPreview(nextDate);
-      PayrollStore.showToast(`Cleared uncommitted preview for ${targetDate}.`, 'info');
-      return;
-    }
-
-    if (store.dailyLogs && store.dailyLogs[targetDate]) {
-      if (!confirm(`${targetDate} is already locked in the payroll ledger. Remove locked shifts for ${targetDate}?`)) {
+      if (isVoid) {
+        const voided = evaluateEmployeeDayEntry(emp, dateStr, [
+          { date: dateStr, type: 'NSO', inMins: parseTimeStrToMins(tInStr) || 480, outMins: null, inStr: tInStr, outStr: 'NSO' }
+        ]);
+        voided.manualOverride = true;
+        saveUpdatedEntry(voided);
         return;
       }
-      delete store.dailyLogs[targetDate];
-      PayrollStore.saveState();
-      PayrollStore.emitDayLocked(targetDate, false);
-      renderDailyPreview(targetDate);
-      PayrollStore.showToast(`Removed locked shifts for ${targetDate}.`, 'info');
-    }
+
+      const inM = parseTimeStrToMins(tInStr);
+      let outM = parseTimeStrToMins(tOutStr);
+      if (inM === null || outM === null) {
+        PayrollStore.showToast('Enter valid HH:MM clock-in and clock-out times.', 'warning');
+        return;
+      }
+      if (outM <= inM) outM += 1440;
+      const rawMins = outM - inM;
+      const finalMins = Math.max(0, rawMins - brkMins);
+      const decHrs = round2(finalMins / 60);
+      const earnsTaxi = emp.taxiEligible !== false && finalMins > 0 && outM > 1080;
+
+      const updated = {
+        date: dateStr,
+        empId: emp.id,
+        employeeId: emp.id,
+        pilotNumber: emp.pilotNumber,
+        employeeName: emp.fullName,
+        dept: emp.dept,
+        rawEvents: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: tOutStr }],
+        closedShifts: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: tOutStr }],
+        punchesText: `${tInStr}–${tOutStr}`,
+        rawMins,
+        breakMins: brkMins,
+        requiredBreakMins: 0,
+        breakShortfallMins: 0,
+        finalMins,
+        hours: decHrs,
+        decimalHours: decHrs,
+        nsoFlag: false,
+        nsoReason: '',
+        taxi: earnsTaxi,
+        taxiTrip: earnsTaxi ? 1 : 0,
+        taxiAmount: earnsTaxi ? 10 : 0,
+        bceaAlert: finalMins > 660,
+        manualOverride: true
+      };
+      saveUpdatedEntry(updated);
+    });
   }
 
   /* --------------------------------------------------------------------------
-   * 7. Batch Multi-File Ingestion & Event Wiring
+   * 7. Lock Day / Lock All Days to Ledger
    * -------------------------------------------------------------------------- */
-  async function handleUploadedFiles(fileList) {
+  function lockSingleDate(dateStr) {
+    const store = PayrollStore.getActiveStore();
+    const entries = previewBuckets.get(dateStr);
+    if (!entries || entries.length === 0) return false;
+
+    if (!store.dailyLogs) store.dailyLogs = {};
+    store.dailyLogs[dateStr] = {
+      date: dateStr,
+      locked: true,
+      lockedAt: new Date().toISOString(),
+      entries: entries.map(e =>
+        PayrollStore.normalizeShiftEntry(Object.assign({}, e, { date: dateStr, locked: true }), store.employees)
+      )
+    };
+    previewBuckets.delete(dateStr);
+    PayrollStore.saveState();
+    PayrollStore.emitDayLocked(dateStr, true);
+    return true;
+  }
+
+  function handleLockCurrentDay() {
+    const state = PayrollStore.getState();
+    const activeDate = state.activeImportDate || PayrollStore.todayISO();
+    if (!lockSingleDate(activeDate)) {
+      PayrollStore.showToast(`No un-locked preview shifts queued for ${activeDate}.`, 'warning');
+      return;
+    }
+    const remaining = Array.from(previewBuckets.keys()).sort();
+    if (remaining.length > 0) {
+      state.activeImportDate = remaining[0];
+      state.activeWeekStart = PayrollStore.getMondayOfWeek(remaining[0]);
+      state.activePayrollMonth = state.activeWeekStart.slice(0, 7);
+      PayrollStore.saveState();
+    }
+    renderPreviewUI();
+    PayrollStore.showToast(`Locked ${activeDate} into the payroll ledger.`, 'success');
+  }
+
+  function handleLockAllDays() {
+    const dates = Array.from(previewBuckets.keys()).sort();
+    if (dates.length === 0) {
+      PayrollStore.showToast('No extracted days in preview to lock.', 'warning');
+      return;
+    }
+    let lockedCount = 0;
+    dates.forEach(dIso => {
+      if (lockSingleDate(dIso)) lockedCount++;
+    });
+    renderPreviewUI();
+    PayrollStore.showToast(`Locked ${lockedCount} day(s) into the payroll ledger.`, 'success');
+  }
+
+  /* --------------------------------------------------------------------------
+   * 8. File Upload Handlers & Initialization
+   * -------------------------------------------------------------------------- */
+  async function handleFilesSelected(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const baseFallbackDate = getSelectedDailyDate();
-    let totalRows = 0;
-    let newlyAddedStaff = 0;
-    const datesUpdated = new Set();
+    const fallbackDate = document.getElementById('importShiftDate')?.value || PayrollStore.getState().activeImportDate || PayrollStore.todayISO();
+    let processed = 0;
 
     for (const file of files) {
-      const name = (file.name || '').toLowerCase();
-      const fileFallbackDate = normalizeDateToken(file.name) || baseFallbackDate;
       try {
-        let extractedMap = {};
-        if (name.endsWith('.csv') || file.type === 'text/csv') {
+        const lowerName = file.name.toLowerCase();
+        if (lowerName.endsWith('.csv') || file.type === 'text/csv') {
           const text = await file.text();
-          extractedMap = parseCsvText(text, fileFallbackDate);
-        } else if (name.endsWith('.pdf') || file.type === 'application/pdf') {
-          const lines = await extractLinesFromPdfFile(file);
-          extractedMap = parsePilotLines(lines, fileFallbackDate);
+          const parsed = parsePilotCsv(text, fallbackDate);
+          mergeRecordsIntoPreview(parsed);
+          processed++;
+        } else if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
+          const buf = await file.arrayBuffer();
+          const lines = await extractLinesFromPdf(buf);
+          const parsed = parsePilotLines(lines, fallbackDate);
+          mergeRecordsIntoPreview(parsed);
+          processed++;
         } else {
           PayrollStore.showToast(`Skipped unsupported file: ${file.name}`, 'warning');
-          continue;
         }
-
-        Object.keys(extractedMap).forEach(d => {
-          const list = extractedMap[d] || [];
-          newlyAddedStaff += autoRegisterMissingPosEmployees(list);
-          previewBuckets[d] = mergeEntriesForDate(previewBuckets[d], list, d);
-          totalRows += list.length;
-          datesUpdated.add(d);
-        });
       } catch (err) {
-        console.error('POS extraction failed:', err);
+        console.error('Pilot POS import error:', err);
         PayrollStore.showToast(`Error reading ${file.name}: ${err.message || err}`, 'error');
       }
     }
 
-    const sortedDates = Array.from(datesUpdated).sort();
-    if (sortedDates.length > 0) {
-      setSelectedDailyDate(sortedDates[0]);
-      renderDailyPreview(sortedDates[0]);
-      const extraNote = newlyAddedStaff > 0
-        ? ` (${newlyAddedStaff} new staff added to Tab 3 Vault — set ID & Rate)`
-        : '';
-      PayrollStore.showToast(
-        `Extracted ${totalRows} shift(s) across ${sortedDates.length} day(s)${extraNote}.`,
-        'success'
-      );
-    } else {
-      PayrollStore.showToast('No valid Pilot POS clock-in/out rows detected in the uploaded file(s).', 'warning');
+    if (processed > 0) {
+      PayrollStore.showToast(`Extracted Pilot POS punches from ${processed} file(s).`, 'success');
     }
   }
 
   function initPdfExtractor() {
-    const dropZone = document.getElementById('pdfDropZone');
-    const fileInput = document.getElementById('pdfFileInput');
+    const dropZone = document.getElementById('posDropZone');
+    const fileInput = document.getElementById('posFileInput');
 
-    if (dropZone && fileInput && !dropZone.dataset.posBound) {
-      dropZone.dataset.posBound = 'true';
-
-      dropZone.addEventListener('click', e => {
-        if (e.target === fileInput) return;
+    dropZone?.addEventListener('click', () => {
+      if (fileInput) {
         fileInput.value = '';
         fileInput.click();
-      });
-
-      fileInput.addEventListener('change', e => {
-        if (e.target.files && e.target.files.length > 0) {
-          handleUploadedFiles(e.target.files);
-        }
-      });
-
-      ['dragenter', 'dragover'].forEach(evtName => {
-        dropZone.addEventListener(evtName, e => {
-          e.preventDefault();
-          e.stopPropagation();
-          dropZone.classList.add('ring-2', 'ring-[#5B8DB8]', 'bg-[#E6F0F8]');
-        });
-      });
-
-      ['dragleave', 'drop'].forEach(evtName => {
-        dropZone.addEventListener(evtName, e => {
-          e.preventDefault();
-          e.stopPropagation();
-          dropZone.classList.remove('ring-2', 'ring-[#5B8DB8]', 'bg-[#E6F0F8]');
-        });
-      });
-
-      dropZone.addEventListener('drop', e => {
-        const dtFiles = e.dataTransfer && e.dataTransfer.files;
-        if (dtFiles && dtFiles.length > 0) {
-          handleUploadedFiles(dtFiles);
-        }
-      });
-    }
-
-    const dateInp = document.getElementById('importShiftDate');
-    dateInp?.addEventListener('change', () => {
-      if (dateInp.value) {
-        setSelectedDailyDate(dateInp.value);
-        renderDailyPreview(dateInp.value);
       }
     });
 
-    document.getElementById('btnCommitDay')?.addEventListener('click', () => {
-      commitDateToLedger(activePreviewDate || getSelectedDailyDate(), false);
+    fileInput?.addEventListener('change', e => handleFilesSelected(e.target.files));
+
+    dropZone?.addEventListener('dragover', e => {
+      e.preventDefault();
+      dropZone.classList.add('bg-[#EDF3F8]', 'border-[#3D5973]');
     });
-    document.getElementById('btnCommitAllDays')?.addEventListener('click', commitAllQueuedDays);
-    document.getElementById('btnDiscardPreview')?.addEventListener('click', discardCurrentDayPreview);
+
+    dropZone?.addEventListener('dragleave', () => {
+      dropZone.classList.remove('bg-[#EDF3F8]', 'border-[#3D5973]');
+    });
+
+    dropZone?.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('bg-[#EDF3F8]', 'border-[#3D5973]');
+      if (e.dataTransfer && e.dataTransfer.files) {
+        handleFilesSelected(e.dataTransfer.files);
+      }
+    });
+
+    document.getElementById('importShiftDate')?.addEventListener('change', e => {
+      if (!e.target.value) return;
+      const state = PayrollStore.getState();
+      state.activeImportDate = e.target.value;
+      state.activeWeekStart = PayrollStore.getMondayOfWeek(e.target.value);
+      state.activePayrollMonth = state.activeWeekStart.slice(0, 7);
+      PayrollStore.saveState();
+      renderPreviewUI();
+    });
+
+    document.getElementById('btnLockDay')?.addEventListener('click', handleLockCurrentDay);
+    document.getElementById('btnLockAllDays')?.addEventListener('click', handleLockAllDays);
+
+    document.getElementById('btnClearPreview')?.addEventListener('click', () => {
+      const activeDate = PayrollStore.getState().activeImportDate;
+      if (previewBuckets.has(activeDate)) {
+        previewBuckets.delete(activeDate);
+      } else {
+        previewBuckets.clear();
+      }
+      renderPreviewUI();
+      PayrollStore.showToast('Cleared day preview.', 'info');
+    });
 
     window.addEventListener('importDateSelected', evt => {
-      const targetDate = evt && evt.detail && evt.detail.dateStr;
-      if (targetDate) {
-        setSelectedDailyDate(targetDate);
-        renderDailyPreview(targetDate);
+      const d = evt && evt.detail && evt.detail.dateStr;
+      if (d) {
+        PayrollStore.getState().activeImportDate = d;
+        renderPreviewUI();
       }
     });
 
-    window.addEventListener('stateChanged', () => {
-      renderDailyPreview(activePreviewDate || getSelectedDailyDate());
-    });
+    window.addEventListener('stateChanged', renderPreviewUI);
 
-    activePreviewDate = getSelectedDailyDate();
-    renderDailyPreview(activePreviewDate);
+    renderPreviewUI();
   }
 
   const ExtractorApi = {
-    handleUploadedFiles,
+    extractLinesFromPdf,
     parsePilotLines,
-    parseCsvText,
-    evaluateDailyShiftEntry,
-    renderDailyPreview,
-    lockCurrentPreviewDay: () => commitDateToLedger(activePreviewDate || getSelectedDailyDate(), false),
-    commitAllQueuedDays
+    parsePilotCsv,
+    evaluateEmployeeDayEntry,
+    renderPreviewUI,
+    openOverrideModal
   };
 
-  global.PilotExtractor = ExtractorApi;
   global.PdfExtractor = ExtractorApi;
-  global.PosExtractor = ExtractorApi;
+  global.PilotParser = ExtractorApi;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initPdfExtractor);
