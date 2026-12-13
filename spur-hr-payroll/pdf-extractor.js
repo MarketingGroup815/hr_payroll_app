@@ -2,7 +2,7 @@
  * pdf-extractor.js
  * Pilot POS Dropzone (PDF & CSV), PDF.js Coordinate Line Reconstruction,
  * Auto-Syncing Staff & Rates Vault, NSO/NSI Validation, Break Shortfall &
- * Night-Shift Taxi Engine, Multi-Day Queue & Daily Ledger Locking
+ * Night-Shift Taxi Engine, Interactive Multi-Day Pills & Daily Ledger Locking
  * ============================================================================ */
 
 (function (global) {
@@ -16,7 +16,13 @@
 
   const HEADER_KEYWORDS = [
     'timesheet listing', 'employee name', 'time in', 'time out',
-    'printed on', ' page ', 'department :', 'job title'
+    'printed on', 'print date', 'date printed', 'run date',
+    ' page ', 'department :', 'job title'
+  ];
+
+  const NON_SHIFT_DATE_KEYWORDS = [
+    'printed on', 'print date', 'date printed', 'run date',
+    'generated', 'exported', 'end date', 'until', 'thru', 'through'
   ];
 
   const NOISE_NAME_WORDS = new Set([
@@ -33,7 +39,7 @@
     jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
   };
 
-  // Uncommitted preview buckets keyed by 'YYYY-MM-DD'
+  // Uncommitted extracted days keyed by 'YYYY-MM-DD'
   let previewBuckets = {};
   let activePreviewDate = '';
 
@@ -72,6 +78,21 @@
       if (MONTH_MAP[monKey]) return `${m[3]}-${MONTH_MAP[monKey]}-${m[1].padStart(2, '0')}`;
     }
     return null;
+  }
+
+  function formatShortPillDate(isoStr) {
+    if (!isoStr || isoStr.length < 10) return isoStr;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mIdx = parseInt(isoStr.slice(5, 7), 10) - 1;
+    const dd = isoStr.slice(8, 10);
+    return `${dd} ${months[mIdx] || isoStr.slice(5, 7)}`;
+  }
+
+  function isNonShiftMetadataDateLine(lowerLine) {
+    if (NON_SHIFT_DATE_KEYWORDS.some(kw => lowerLine.includes(kw))) return true;
+    // Ignore standalone "To: 2026/12/07" or "To 07/12/2026" range-end headers
+    if (/^\s*to\s*[:\-]?\s*(20\d{2}|\d{1,2})[-/]/.test(lowerLine)) return true;
+    return false;
   }
 
   function getSelectedDailyDate() {
@@ -157,7 +178,7 @@
   function extractEmployeeIdentifier(line) {
     let cleaned = String(line || '')
       .replace(/\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
-      .replace(/\b\d{1,2}[-/]\d{1,2}[-/]20\d{2}\b/g, ' ')
+      .replace(/\b\d{1,2}[-/](\d{1,2})[-/]20\d{2}\b/g, ' ')
       .replace(/\b\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2}\b/g, ' ')
       .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi, ' ')
       .replace(/\b(?:NSO|NSI)\b/gi, ' ')
@@ -467,15 +488,16 @@
       const timeMatches = line.match(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi) || [];
       const hasNso = /\bNSO\b/i.test(line);
       const hasNsi = /\bNSI\b/i.test(line);
+      const ignoreDateOnLine = isNonShiftMetadataDateLine(lower);
 
       if (timeMatches.length === 0 && !hasNso && !hasNsi && HEADER_KEYWORDS.some(kw => lower.includes(kw))) {
         const hdrDate = normalizeDateToken(line);
-        if (hdrDate && !/printed on/i.test(lower)) currentReportDate = hdrDate;
+        if (hdrDate && !ignoreDateOnLine) currentReportDate = hdrDate;
         return;
       }
 
       const lineDate = normalizeDateToken(line);
-      if (lineDate && timeMatches.length === 0 && !hasNso && !hasNsi && !/printed on/i.test(lower)) {
+      if (lineDate && timeMatches.length === 0 && !hasNso && !hasNsi && !ignoreDateOnLine) {
         currentReportDate = lineDate;
       }
 
@@ -486,10 +508,30 @@
       }
 
       if (timeMatches.length > 0 || hasNso || hasNsi) {
-        const shiftDate = lineDate || currentReportDate;
+        let shiftDate = (!ignoreDateOnLine && lineDate) ? lineDate : currentReportDate;
         const rowEmp = maybeEmp || currentEmpMeta;
         if (!rowEmp) return;
         if (maybeEmp) currentEmpMeta = maybeEmp;
+
+        // If a wrapped post-midnight clock-out line arrives on next calendar day (<=01:00 AM)
+        // right after an open evening NSO shift on the prior date, attach it to the prior night's shift
+        if (timeMatches.length === 1 && !hasNso && !hasNsi) {
+          const singleOutMins = parseTimeTokenToMins(timeMatches[0]);
+          if (singleOutMins !== null && singleOutMins <= 60) {
+            const prevDateStr = PayrollStore.addDaysISO(shiftDate, -1);
+            const empKey = (rowEmp.pilotNumber || rowEmp.rawName || 'UNKNOWN').toLowerCase();
+            const prevGroup = grouped.get(`${prevDateStr}__${empKey}`);
+            if (prevGroup && prevGroup.events.length > 0) {
+              const lastEv = prevGroup.events[prevGroup.events.length - 1];
+              if (lastEv.hasNso && lastEv.inMins !== null && lastEv.inMins > 720) {
+                lastEv.hasNso = false;
+                lastEv.outStr = timeMatches[0];
+                lastEv.outMins = singleOutMins;
+                return;
+              }
+            }
+          }
+        }
 
         if (hasNsi) {
           addEvent(shiftDate, rowEmp, {
@@ -552,27 +594,72 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 5. Preview Table, KPIs & Multi-Day Queue Rendering (Matched to index.html)
+   * 5. Preview Table, KPIs & Interactive Extracted Day Pills
    * -------------------------------------------------------------------------- */
   function updateQueueControls() {
-    const queuedDates = Object.keys(previewBuckets).filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0).sort();
+    const extractedDates = Object.keys(previewBuckets)
+      .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
+      .sort();
+
     const badge = document.getElementById('queuedDaysBadge');
     const commitAllBtn = document.getElementById('btnCommitAllDays');
 
     if (badge) {
-      if (queuedDates.length > 0) {
-        badge.classList.remove('hidden');
-        badge.textContent = `${queuedDates.length} day${queuedDates.length === 1 ? '' : 's'} queued (${queuedDates.join(', ')})`;
+      if (extractedDates.length > 0) {
+        badge.classList.remove('hidden', 'rounded-full');
+        badge.classList.add('inline-flex', 'flex-wrap', 'items-center', 'gap-1.5', 'rounded-md');
+
+        const pillsHtml = extractedDates.map(d => {
+          const isViewing = d === activePreviewDate;
+          const cnt = previewBuckets[d].length;
+          const pillCls = isViewing
+            ? 'bg-[#4B6B88] text-white border-[#3D5973]'
+            : 'bg-white text-slate-800 border-[#D6C3A1] hover:bg-[#F5E9D3]';
+
+          return `
+            <span class="inline-flex items-center rounded border text-[11px] font-semibold overflow-hidden ${pillCls}">
+              <button type="button" data-select-preview-date="${d}" class="px-2 py-0.5 cursor-pointer" title="Click to preview ${d}">
+                ${formatShortPillDate(d)} (${cnt})
+              </button>
+              <button type="button" data-drop-preview-date="${d}" class="px-1.5 py-0.5 border-l ${isViewing ? 'border-[#6484A1] hover:bg-[#3D5973]' : 'border-[#E6D7BC] hover:bg-[#FBEAEA] hover:text-[#7F2D2D]'}" title="Remove ${d} from extracted batch">&times;</button>
+            </span>
+          `;
+        }).join('');
+
+        badge.innerHTML = `<span class="text-[11px] font-bold text-[#73511B]">${extractedDates.length} day${extractedDates.length === 1 ? '' : 's'} extracted:</span> ${pillsHtml}`;
+
+        badge.querySelectorAll('[data-select-preview-date]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-select-preview-date');
+            setSelectedDailyDate(target);
+            renderDailyPreview(target);
+          });
+        });
+
+        badge.querySelectorAll('[data-drop-preview-date]').forEach(btn => {
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const target = btn.getAttribute('data-drop-preview-date');
+            delete previewBuckets[target];
+            const remaining = Object.keys(previewBuckets)
+              .filter(k => Array.isArray(previewBuckets[k]) && previewBuckets[k].length > 0)
+              .sort();
+            const nextDate = remaining[0] || getSelectedDailyDate();
+            setSelectedDailyDate(nextDate);
+            renderDailyPreview(nextDate);
+            PayrollStore.showToast(`Removed ${target} from extracted preview.`, 'info');
+          });
+        });
       } else {
         badge.classList.add('hidden');
-        badge.textContent = '0 days queued';
+        badge.innerHTML = '';
       }
     }
 
     if (commitAllBtn) {
-      commitAllBtn.disabled = queuedDates.length === 0;
-      commitAllBtn.textContent = queuedDates.length > 0
-        ? `Lock All Extracted Days (${queuedDates.length})`
+      commitAllBtn.disabled = extractedDates.length === 0;
+      commitAllBtn.textContent = extractedDates.length > 0
+        ? `Lock All Extracted Days (${extractedDates.length})`
         : 'Lock All Extracted Days';
     }
   }
@@ -770,9 +857,15 @@
     delete previewBuckets[targetDate];
 
     if (!silent) {
+      const remaining = Object.keys(previewBuckets)
+        .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
+        .sort();
+      const nextDate = remaining[0] || targetDate;
+
       PayrollStore.saveState();
       PayrollStore.emitDayLocked(targetDate, true);
-      renderDailyPreview(targetDate);
+      setSelectedDailyDate(nextDate);
+      renderDailyPreview(nextDate);
       PayrollStore.showToast(`Locked ${lockedEntries.length} shift(s) for ${targetDate} into the payroll ledger.`, 'success');
     }
 
@@ -782,7 +875,7 @@
   function commitAllQueuedDays() {
     const queuedDates = Object.keys(previewBuckets).filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0).sort();
     if (queuedDates.length === 0) {
-      PayrollStore.showToast('No queued days to lock.', 'warning');
+      PayrollStore.showToast('No extracted days to lock.', 'warning');
       return;
     }
 
@@ -791,7 +884,6 @@
       totalShifts += commitDateToLedger(d, true);
     });
 
-    // Jump active week to the first locked week so Tab 2 & Tab 5 immediately reflect it
     PayrollStore.getState().activeWeekStart = PayrollStore.getMondayOfWeek(queuedDates[0]);
     PayrollStore.getState().activePayrollMonth = queuedDates[0].slice(0, 7);
 
@@ -807,7 +899,12 @@
 
     if (previewBuckets[targetDate]) {
       delete previewBuckets[targetDate];
-      renderDailyPreview(targetDate);
+      const remaining = Object.keys(previewBuckets)
+        .filter(d => Array.isArray(previewBuckets[d]) && previewBuckets[d].length > 0)
+        .sort();
+      const nextDate = remaining[0] || targetDate;
+      setSelectedDailyDate(nextDate);
+      renderDailyPreview(nextDate);
       PayrollStore.showToast(`Cleared uncommitted preview for ${targetDate}.`, 'info');
       return;
     }
@@ -831,21 +928,22 @@
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    const fallbackDate = getSelectedDailyDate();
+    const baseFallbackDate = getSelectedDailyDate();
     let totalRows = 0;
     let newlyAddedStaff = 0;
     const datesUpdated = new Set();
 
     for (const file of files) {
       const name = (file.name || '').toLowerCase();
+      const fileFallbackDate = normalizeDateToken(file.name) || baseFallbackDate;
       try {
         let extractedMap = {};
         if (name.endsWith('.csv') || file.type === 'text/csv') {
           const text = await file.text();
-          extractedMap = parseCsvText(text, fallbackDate);
+          extractedMap = parseCsvText(text, fileFallbackDate);
         } else if (name.endsWith('.pdf') || file.type === 'application/pdf') {
           const lines = await extractLinesFromPdfFile(file);
-          extractedMap = parsePilotLines(lines, fallbackDate);
+          extractedMap = parsePilotLines(lines, fileFallbackDate);
         } else {
           PayrollStore.showToast(`Skipped unsupported file: ${file.name}`, 'warning');
           continue;
