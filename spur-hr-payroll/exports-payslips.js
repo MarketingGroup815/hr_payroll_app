@@ -1,20 +1,317 @@
 /* ============================================================================
  * exports-payslips.js
- * BCEA Section 32 Printable/PDF Payslips, Dept of Labour uFiling Bulk CSV,
- * openHR Weekly & Monthly CSVs, Formula-Preserving P&L Journal & Master Excel
+ * SARS 2026/27 PAYE + Age Rebates, UIF / SDL Engine, BCEA Section 32 Printable
+ * Payslips, openHR CSVs, Dept of Labour uFiling Bulk CSV, and Live-Formula
+ * xlsx-js-style Excel Workbooks (BOH, FOH & General — No 48/52 Split)
  * ============================================================================ */
 
 (function (global) {
   'use strict';
 
-  function round2(num) {
-    return Math.round((Number(num) || 0) * 100) / 100;
+  // SARS 2026/27 Tax Year Constants
+  const SARS_2026_27_BRACKETS = [
+    { limit: 237100, base: 0, rate: 0.18, excessOver: 0 },
+    { limit: 370500, base: 42678, rate: 0.26, excessOver: 237100 },
+    { limit: 512800, base: 77362, rate: 0.31, excessOver: 370500 },
+    { limit: 673000, base: 121475, rate: 0.36, excessOver: 512800 },
+    { limit: 857900, base: 179147, rate: 0.39, excessOver: 673000 },
+    { limit: 1817000, base: 251258, rate: 0.41, excessOver: 857900 },
+    { limit: Infinity, base: 644489, rate: 0.45, excessOver: 1817000 }
+  ];
+
+  const PRIMARY_REBATE = 17820;   // < 65 years (R8,250/mo threshold)
+  const SECONDARY_REBATE = 9765;  // 65 to 74 years
+  const TERTIARY_REBATE = 3249;   // 75+ years
+
+  const UIF_MONTHLY_CEILING = 17712.00;
+  const UIF_WEEKLY_CEILING = 4087.38; // R17,712 * 12 / 52
+
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
+
+  function calculateMonthlyPAYE(monthlyTaxableGross, idNumber, payDateIso) {
+    const gross = Math.max(0, Number(monthlyTaxableGross) || 0);
+    if (gross <= 0) return { paye: 0, age: null, rebateAnnual: PRIMARY_REBATE };
+
+    const idInfo = PayrollStore.extractDobAndAgeFromSaId(idNumber, payDateIso);
+    const age = idInfo.valid ? idInfo.age : null;
+
+    let rebateAnnual = PRIMARY_REBATE;
+    if (age !== null && age >= 65) rebateAnnual += SECONDARY_REBATE;
+    if (age !== null && age >= 75) rebateAnnual += TERTIARY_REBATE;
+
+    const annualGross = gross * 12;
+    const bracket = SARS_2026_27_BRACKETS.find(b => annualGross <= b.limit) || SARS_2026_27_BRACKETS[SARS_2026_27_BRACKETS.length - 1];
+    const annualTaxBeforeRebate = bracket.base + ((annualGross - bracket.excessOver) * bracket.rate);
+    const annualNetTax = Math.max(0, annualTaxBeforeRebate - rebateAnnual);
+
+    return {
+      paye: round2(annualNetTax / 12),
+      age,
+      rebateAnnual
+    };
+  }
+
+  function countWeeksBetween(startIso, endIso) {
+    const d1 = PayrollStore.parseISODate(PayrollStore.getMondayOfWeek(startIso));
+    const d2 = PayrollStore.parseISODate(PayrollStore.getMondayOfWeek(endIso));
+    if (!d1 || !d2) return 0;
+    return Math.round((d2 - d1) / (7 * 86400000));
+  }
+
+  function countMonthsBetween(startIso, targetMonthStr) {
+    const [y1, m1] = String(startIso || '').slice(0, 7).split('-').map(Number);
+    const [y2, m2] = String(targetMonthStr || '').slice(0, 7).split('-').map(Number);
+    if (!y1 || !m1 || !y2 || !m2) return 0;
+    return ((y2 - y1) * 12) + (m2 - m1);
+  }
+
+  function getPeriodInstallmentDeductions(emp, periodType, periodDateIso, preRegisterNet, store) {
+    let uniformDed = 0;
+    const uniformLabels = [];
+    (store.uniforms || []).forEach(u => {
+      if (u.empId !== emp.id) return;
+      const total = round2(u.totalCost);
+      const count = Math.max(1, parseInt(u.installments, 10) || 1);
+      const perInstallment = round2(total / count);
+      const elapsed = periodType === 'WEEKLY'
+        ? countWeeksBetween(u.issueDate, periodDateIso)
+        : countMonthsBetween(u.issueDate, periodDateIso.slice(0, 7));
+
+      if (elapsed >= 0 && elapsed < count) {
+        const amt = elapsed === count - 1
+          ? round2(total - (perInstallment * (count - 1)))
+          : perInstallment;
+        uniformDed = round2(uniformDed + amt);
+        uniformLabels.push(`${u.itemDesc || 'Uniform'} (${elapsed + 1}/${count})`);
+      }
+    });
+
+    let loanDed = 0;
+    const loanLabels = [];
+    (store.loans || []).forEach(ln => {
+      if (ln.empId !== emp.id) return;
+      const total = round2(ln.amount);
+      const count = Math.max(1, parseInt(ln.installments, 10) || 1);
+      const perInstallment = round2(total / count);
+      const elapsed = periodType === 'WEEKLY'
+        ? countWeeksBetween(ln.startDate || ln.date, periodDateIso)
+        : countMonthsBetween(ln.startDate || ln.date, periodDateIso.slice(0, 7));
+
+      if (elapsed >= 0 && elapsed < count) {
+        const amt = elapsed === count - 1
+          ? round2(total - (perInstallment * (count - 1)))
+          : perInstallment;
+        loanDed = round2(loanDed + amt);
+        loanLabels.push(`${ln.reason || 'Loan'} (${elapsed + 1}/${count})`);
+      }
+    });
+
+    // Breakage & Cash Shortages: BCEA Sec 34 requires signed consent + fair hearing and 25% net cap
+    let rawBreakage = 0;
+    const breakageLabels = [];
+    (store.breakages || []).forEach(b => {
+      if (b.empId !== emp.id) return;
+      if (!b.signed || !b.fairHearing) return;
+      const inPeriod = periodType === 'WEEKLY'
+        ? (b.date >= periodDateIso && b.date <= PayrollStore.addDaysISO(periodDateIso, 6))
+        : (String(b.date || '').slice(0, 7) === periodDateIso.slice(0, 7));
+
+      if (inPeriod) {
+        rawBreakage = round2(rawBreakage + round2(b.amount));
+        breakageLabels.push(b.reason || 'Shortage/Breakage');
+      }
+    });
+
+    const bceaCap = round2(Math.max(0, preRegisterNet) * 0.25);
+    const breakageDed = Math.min(rawBreakage, bceaCap);
+    const breakageCarryForward = round2(Math.max(0, rawBreakage - breakageDed));
+
+    return {
+      uniformDed,
+      uniformNote: uniformLabels.join(', '),
+      loanDed,
+      loanNote: loanLabels.join(', '),
+      breakageDed,
+      breakageCarryForward,
+      breakageNote: breakageLabels.join(', ')
+    };
   }
 
   /* --------------------------------------------------------------------------
-   * 1. File Download & Onscreen Preview Helpers
+   * 1. Weekly & Monthly Payroll Calculators (Synced with Tab 5 Overrides)
    * -------------------------------------------------------------------------- */
-  function downloadBlob(blob, filename) {
+  function computeWeeklyPayroll(weekStartIso) {
+    const store = PayrollStore.getActiveStore();
+    const monIso = PayrollStore.getMondayOfWeek(weekStartIso || PayrollStore.getState().activeWeekStart);
+    const sunIso = PayrollStore.addDaysISO(monIso, 6);
+    const overridesForWeek = (store.weeklyOverrides && store.weeklyOverrides[monIso]) || {};
+
+    const rows = [];
+    (store.employees || []).forEach(emp => {
+      if (emp.payType === 'MONTHLY_SALARY') return;
+
+      const ts = HoursRules.calculateEmployeeWeek(emp, monIso, store);
+      if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate < monIso && ts.totalHours === 0) return;
+      if (emp.status !== 'ACTIVE' && ts.totalHours === 0) return;
+      // Start-date guard: skip fixed-weekly staff before startDate if 0 hours worked
+      if (emp.startDate && emp.startDate > sunIso && ts.totalHours === 0) return;
+
+      const ov = overridesForWeek[emp.id] || {};
+      const bonus = round2(ov.bonus || 0);
+      const otherDed = round2(ov.otherDed || 0);
+      const mealAllowance = ov.meals !== undefined && ov.meals !== ''
+        ? round2(ov.meals)
+        : round2((Number(emp.dailyMealAllowance) || 0) * ts.daysWorked);
+
+      let basePay = 0;
+      let premiumPay = 0;
+      if (emp.payType === 'WEEKLY_FIXED') {
+        basePay = round2(emp.rate);
+        const impliedHourly = round2(emp.rate / 45);
+        premiumPay = round2((ts.otHours * 1.5 + ts.sunHours * 1.5 + ts.phHours * 2.0) * impliedHourly);
+      } else {
+        basePay = round2(ts.normalHours * emp.rate);
+        premiumPay = round2(
+          (ts.otHours * emp.rate * 1.5) +
+          (ts.sunHours * emp.rate * 1.5) +
+          (ts.phHours * emp.rate * 2.0)
+        );
+      }
+
+      const taxiAmount = round2(ts.taxiAmount);
+      const taxableGross = round2(basePay + premiumPay + mealAllowance + bonus);
+      const gross = round2(taxableGross + taxiAmount);
+
+      const uifBase = emp.uifExempt ? 0 : Math.min(taxableGross, UIF_WEEKLY_CEILING);
+      const uifEmp = round2(uifBase * 0.01);
+      const uifEmpr = round2(uifBase * 0.01);
+
+      const preRegisterNet = round2(gross - uifEmp);
+      const inst = getPeriodInstallmentDeductions(emp, 'WEEKLY', monIso, preRegisterNet, store);
+
+      const totalDeductions = round2(uifEmp + inst.uniformDed + inst.loanDed + inst.breakageDed + otherDed);
+      const netPay = round2(Math.max(0, gross - totalDeductions));
+      const cash10 = round2(netPay * 0.10);
+      const bank90 = round2(netPay - cash10);
+
+      rows.push({
+        emp,
+        periodStart: monIso,
+        periodEnd: sunIso,
+        payDate: sunIso,
+        hours: ts,
+        basePay,
+        premiumPay,
+        taxiAmount,
+        mealAllowance,
+        bonus,
+        taxableGross,
+        gross,
+        uifEmp,
+        uifEmpr,
+        uniformDed: inst.uniformDed,
+        uniformNote: inst.uniformNote,
+        loanDed: inst.loanDed,
+        loanNote: inst.loanNote,
+        breakageDed: inst.breakageDed,
+        breakageCarryForward: inst.breakageCarryForward,
+        breakageNote: inst.breakageNote,
+        otherDed,
+        totalDeductions,
+        netPay,
+        cash10,
+        bank90
+      });
+    });
+
+    return { weekStart: monIso, weekEnd: sunIso, rows };
+  }
+
+  function computeMonthlyPayroll(monthStr) {
+    const store = PayrollStore.getActiveStore();
+    const targetMonth = String(monthStr || PayrollStore.getState().activePayrollMonth).slice(0, 7);
+    const payDate = PayrollStore.getLastFridayOfMonth(targetMonth);
+    const monthEnd = `${targetMonth}-31`;
+    const overridesForMonth = (store.monthlyOverrides && store.monthlyOverrides[targetMonth]) || {};
+
+    const rows = [];
+    (store.employees || []).forEach(emp => {
+      if (emp.payType !== 'MONTHLY_SALARY') return;
+
+      const moHours = HoursRules.calculateEmployeeMonthHours(emp, targetMonth, store);
+      if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate.slice(0, 7) < targetMonth && moHours.totalHours === 0) return;
+      if (emp.status !== 'ACTIVE' && moHours.totalHours === 0) return;
+      if (emp.startDate && emp.startDate > monthEnd && moHours.totalHours === 0) return;
+
+      const ov = overridesForMonth[emp.id] || {};
+      const basicSalary = round2(emp.rate);
+      const mealAllowance = ov.meals !== undefined && ov.meals !== ''
+        ? round2(ov.meals)
+        : round2(emp.monthlyMealAllowance || 0);
+      const incentive = round2(ov.incentive || ov.bonus || 0);
+      const otherDed = round2(ov.otherDed || 0);
+
+      const gross = round2(basicSalary + mealAllowance + incentive);
+      const payeCalc = calculateMonthlyPAYE(gross, emp.idNumber, payDate);
+      const paye = payeCalc.paye;
+
+      const uifBase = emp.uifExempt ? 0 : Math.min(gross, UIF_MONTHLY_CEILING);
+      const uifEmp = round2(uifBase * 0.01);
+      const uifEmpr = round2(uifBase * 0.01);
+      const sdlEmpr = round2(gross * 0.01);
+
+      const preRegisterNet = round2(gross - paye - uifEmp);
+      const inst = getPeriodInstallmentDeductions(emp, 'MONTHLY', `${targetMonth}-01`, preRegisterNet, store);
+
+      const totalDeductions = round2(paye + uifEmp + inst.uniformDed + inst.loanDed + inst.breakageDed + otherDed);
+      const netPay = round2(Math.max(0, gross - totalDeductions));
+
+      rows.push({
+        emp,
+        monthStr: targetMonth,
+        periodStart: `${targetMonth}-01`,
+        periodEnd: payDate,
+        payDate,
+        age: payeCalc.age,
+        hours: moHours,
+        basicSalary,
+        mealAllowance,
+        incentive,
+        gross,
+        paye,
+        uifEmp,
+        uifEmpr,
+        sdlEmpr,
+        uniformDed: inst.uniformDed,
+        uniformNote: inst.uniformNote,
+        loanDed: inst.loanDed,
+        loanNote: inst.loanNote,
+        breakageDed: inst.breakageDed,
+        breakageNote: inst.breakageNote,
+        otherDed,
+        totalDeductions,
+        netPay
+      });
+    });
+
+    return { monthStr: targetMonth, payDate, rows };
+  }
+
+  /* --------------------------------------------------------------------------
+   * 2. CSV Downloads & Preview Table Helper (UTF-8 BOM)
+   * -------------------------------------------------------------------------- */
+  function downloadCsvWithPreview(filename, headers, rowsArray, titleLabel) {
+    const csvLines = [headers.join(',')];
+    rowsArray.forEach(row => {
+      csvLines.push(row.map(cell => {
+        const str = String(cell == null ? '' : cell);
+        return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+      }).join(','));
+    });
+
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -23,1102 +320,722 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-  }
 
-  function escapeCsvCell(val) {
-    const str = String(val == null ? '' : val);
-    if (/[",\r\n]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  }
-
-  function downloadCsvWithBom(headers, rows, filename) {
-    const lines = [
-      headers.map(escapeCsvCell).join(','),
-      ...rows.map(row => row.map(escapeCsvCell).join(','))
-    ];
-    const csvContent = '\uFEFF' + lines.join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    downloadBlob(blob, filename);
-  }
-
-  function renderExportPreview(title, subtitle, headers, rows) {
-    const box = document.getElementById('exportPreviewContainer');
-    if (!box) return;
-
-    if (!rows || rows.length === 0) {
-      box.innerHTML = `
-        <div class="text-xs text-slate-600">
-          <strong class="text-slate-900">${PayrollStore.escapeHtml(title)}</strong> — No records found for the selected period.
+    const preview = document.getElementById('exportPreviewContainer');
+    if (preview) {
+      preview.innerHTML = `
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-xs font-bold text-slate-900">${PayrollStore.escapeHtml(titleLabel)} — Downloaded <span class="font-mono text-[#1E523A]">${PayrollStore.escapeHtml(filename)}</span> (${rowsArray.length} rows)</div>
         </div>
-      `;
-      return;
-    }
-
-    const thHtml = headers.map(h => `<th class="p-2 text-left whitespace-nowrap">${PayrollStore.escapeHtml(h)}</th>`).join('');
-    const bodyHtml = rows.slice(0, 60).map(r => {
-      const tds = r.map(cell => `<td class="p-2 whitespace-nowrap font-mono text-[11px]">${PayrollStore.escapeHtml(cell)}</td>`).join('');
-      return `<tr class="hover:bg-[#EDF3F8]">${tds}</tr>`;
-    }).join('');
-
-    const truncNote = rows.length > 60
-      ? `<p class="text-[11px] text-slate-500 mt-2">Showing first 60 of ${rows.length} exported rows. All ${rows.length} rows are included in the downloaded file.</p>`
-      : '';
-
-    box.innerHTML = `
-      <div class="space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h4 class="text-sm font-bold text-slate-900">${PayrollStore.escapeHtml(title)}</h4>
-            <p class="text-[11px] text-slate-600">${PayrollStore.escapeHtml(subtitle)}</p>
-          </div>
-          <span class="px-2.5 py-1 rounded bg-[#E5F3EC] text-[#1E523A] font-semibold text-[11px]">${rows.length} row(s) exported</span>
-        </div>
-        <div class="overflow-x-auto border border-[#D8E2EC] rounded bg-white">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead class="bg-[#DCE7F2] text-slate-800 border-b border-[#B9CDE0]">
-              <tr>${thHtml}</tr>
+        <div class="overflow-x-auto border border-[#D8E2EC] rounded bg-white max-h-72">
+          <table class="w-full text-left border-collapse text-[11px]">
+            <thead class="bg-[#DCE7F2] sticky top-0">
+              <tr>${headers.map(h => `<th class="p-1.5 whitespace-nowrap">${PayrollStore.escapeHtml(h)}</th>`).join('')}</tr>
             </thead>
-            <tbody class="divide-y divide-[#E5ECF2]">${bodyHtml}</tbody>
+            <tbody class="divide-y divide-[#E5ECF2]">
+              ${rowsArray.slice(0, 50).map(r => `<tr>${r.map(c => `<td class="p-1.5 font-mono whitespace-nowrap">${PayrollStore.escapeHtml(c)}</td>`).join('')}</tr>`).join('')}
+            </tbody>
           </table>
         </div>
-        ${truncNote}
-      </div>
-    `;
-  }
-
-  /* --------------------------------------------------------------------------
-   * 2. openHR Weekly & Monthly Pay-Run CSV Exports
-   * -------------------------------------------------------------------------- */
-  function exportOpenHrWeeklyCsv() {
-    const state = PayrollStore.getState();
-    const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
-    const wkRun = PayrollEngine.calculateWeeklyPayroll(state.activeWeekStart, { store });
-
-    if (wkRun.lines.length === 0) {
-      PayrollStore.showToast('No weekly payroll lines available to export for this week.', 'warning');
-      return;
+      `;
     }
-
-    const headers = [
-      'Branch_Code',
-      'Period_Start',
-      'Period_End',
-      'Pilot_No',
-      'Employee_Name',
-      'ID_Passport_No',
-      'Department',
-      'Job_Title',
-      'Pay_Type',
-      'Rate_ZAR',
-      'Normal_Hrs',
-      'Sunday_Hrs',
-      'Overtime_Hrs',
-      'Public_Holiday_Hrs',
-      'Paid_Leave_Hrs',
-      'Normal_Pay',
-      'Sunday_Pay',
-      'Overtime_Pay',
-      'Public_Holiday_Pay',
-      'Leave_Pay',
-      'Night_Taxi_Allowance',
-      'Bonus_Incentive',
-      'Meal_Allowance',
-      'Gross_Remuneration',
-      'UIF_Employee_1Pct',
-      'UIF_Employer_1Pct',
-      'Breakage_Deduction',
-      'Uniform_Deduction',
-      'Other_Deduction',
-      'Loan_Deduction',
-      'Total_Deductions',
-      'Net_EFT_Pay',
-      'Bank_Name',
-      'Bank_Account',
-      'Branch_Code_Bank'
-    ];
-
-    const rows = wkRun.lines.map(l => [
-      storeMeta.code,
-      l.weekStart,
-      l.weekEnd,
-      l.pilotNumber,
-      l.fullName,
-      l.idNumber,
-      l.dept,
-      l.jobTitle,
-      l.payType,
-      l.rate.toFixed(2),
-      l.normalHours.toFixed(2),
-      l.sundayHours.toFixed(2),
-      l.overtimeHours.toFixed(2),
-      l.publicHolidayHours.toFixed(2),
-      l.leaveHours.toFixed(2),
-      l.normalPay.toFixed(2),
-      l.sundayPay.toFixed(2),
-      l.overtimePay.toFixed(2),
-      l.phPay.toFixed(2),
-      l.leavePay.toFixed(2),
-      l.taxiAllowance.toFixed(2),
-      l.bonus.toFixed(2),
-      l.mealAllowance.toFixed(2),
-      l.grossRemuneration.toFixed(2),
-      l.uifEmployee.toFixed(2),
-      l.uifEmployer.toFixed(2),
-      l.breakageDed.toFixed(2),
-      l.uniformDed.toFixed(2),
-      l.customDed.toFixed(2),
-      l.loanDed.toFixed(2),
-      l.totalDeductions.toFixed(2),
-      l.netPay.toFixed(2),
-      l.bankName,
-      l.bankAccount,
-      l.branchCode
-    ]);
-
-    const filename = `${storeMeta.code}_openHR_Weekly_${wkRun.weekStart}_to_${wkRun.weekEnd}.csv`;
-    downloadCsvWithBom(headers, rows, filename);
-    renderExportPreview(
-      `openHR Weekly Pay-Run CSV (${wkRun.weekStart} to ${wkRun.weekEnd})`,
-      `File: ${filename} • Total Net EFT: ${PayrollStore.formatZar(wkRun.summary.totalNetEft)}`,
-      headers,
-      rows
-    );
     PayrollStore.showToast(`Downloaded ${filename}`, 'success');
   }
 
-  function exportOpenHrMonthlyCsv() {
-    const state = PayrollStore.getState();
-    const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
-    const moRun = PayrollEngine.calculateMonthlyPayroll(state.activePayrollMonth, { store });
-
-    if (moRun.lines.length === 0) {
-      PayrollStore.showToast('No monthly salaried employees configured for this month.', 'warning');
-      return;
-    }
-
+  function exportOpenHRWeekly() {
+    const meta = PayrollStore.getActiveStoreMeta();
+    const wk = computeWeeklyPayroll();
     const headers = [
-      'Branch_Code',
-      'Payroll_Month',
-      'Pay_Date_Last_Friday',
-      'Pilot_No',
-      'Employee_Name',
-      'ID_Passport_No',
-      'Age_At_PayDate',
-      'Department',
-      'Job_Title',
-      'POS_Hours_Logged',
-      'Basic_Salary',
-      'Staff_Meal_Allowance',
-      'Monthly_Incentive',
-      'Gross_Remuneration',
-      'SARS_2026_27_PAYE',
-      'UIF_Employee_1Pct',
-      'UIF_Employer_1Pct',
-      'SDL_Employer_1Pct',
-      'Uniform_Deduction',
-      'Loan_Deduction',
-      'Other_Deduction',
-      'Total_Deductions',
-      'Net_EFT_Pay',
-      'Bank_Name',
-      'Bank_Account',
-      'Branch_Code_Bank'
+      'Branch Code', 'Pay Period Start', 'Pay Period End', 'Pilot #', 'Employee Name',
+      'SA ID / Passport', 'Department', 'P&L Group', 'Normal Hrs', 'OT 1.5x Hrs',
+      'Sun 1.5x Hrs', 'PH 2.0x Hrs', 'Base Pay (R)', 'Overtime/Sun/PH (R)',
+      'Taxi Allowance (R)', 'Meals (R)', 'Bonus (R)', 'Gross Pay (R)',
+      'UIF Emp 1% (R)', 'UIF Empr 1% (R)', 'Uniform (R)', 'Loan (R)',
+      'Breakage (R)', 'Other Ded (R)', 'Net Pay (R)', 'Cash 10% (R)', 'Bank EFT 90% (R)',
+      'Bank Name', 'Account Number', 'Branch Code'
     ];
 
-    const rows = moRun.lines.map(l => [
-      storeMeta.code,
-      l.monthStr,
-      l.payDate,
-      l.pilotNumber,
-      l.fullName,
-      l.idNumber,
-      l.ageAtPayDate != null ? String(l.ageAtPayDate) : '',
-      l.dept,
-      l.jobTitle,
-      l.posHoursLogged.toFixed(2),
-      l.basicSalary.toFixed(2),
-      l.mealAllowance.toFixed(2),
-      l.incentive.toFixed(2),
-      l.grossSalary.toFixed(2),
-      l.paye.toFixed(2),
-      l.uifEmployee.toFixed(2),
-      l.uifEmployer.toFixed(2),
-      l.sdlEmployer.toFixed(2),
-      l.uniformDed.toFixed(2),
-      l.loanDed.toFixed(2),
-      l.customDed.toFixed(2),
-      l.totalDeductions.toFixed(2),
-      l.netPay.toFixed(2),
-      l.bankName,
-      l.bankAccount,
-      l.branchCode
+    const dataRows = wk.rows.map(r => [
+      meta.code,
+      wk.weekStart,
+      wk.weekEnd,
+      r.emp.pilotNumber,
+      r.emp.fullName,
+      r.emp.idNumber,
+      PayrollStore.getDeptLabel(r.emp.dept),
+      PayrollStore.getPnlDeptGroup(r.emp.dept),
+      r.hours.normalHours.toFixed(2),
+      r.hours.otHours.toFixed(2),
+      r.hours.sunHours.toFixed(2),
+      r.hours.phHours.toFixed(2),
+      r.basePay.toFixed(2),
+      r.premiumPay.toFixed(2),
+      r.taxiAmount.toFixed(2),
+      r.mealAllowance.toFixed(2),
+      r.bonus.toFixed(2),
+      r.gross.toFixed(2),
+      r.uifEmp.toFixed(2),
+      r.uifEmpr.toFixed(2),
+      r.uniformDed.toFixed(2),
+      r.loanDed.toFixed(2),
+      r.breakageDed.toFixed(2),
+      r.otherDed.toFixed(2),
+      r.netPay.toFixed(2),
+      r.cash10.toFixed(2),
+      r.bank90.toFixed(2),
+      r.emp.bankName,
+      r.emp.bankAccount,
+      r.emp.branchCode
     ]);
 
-    const filename = `${storeMeta.code}_openHR_Monthly_${moRun.monthStr}.csv`;
-    downloadCsvWithBom(headers, rows, filename);
-    renderExportPreview(
-      `openHR Monthly Salaries CSV (${moRun.monthStr} — ${moRun.payDateLabel})`,
-      `File: ${filename} • Total Net EFT: ${PayrollStore.formatZar(moRun.summary.netEftTotal)}`,
+    downloadCsvWithPreview(
+      `${meta.code}_openHR_Weekly_${wk.weekStart}_to_${wk.weekEnd}.csv`,
       headers,
-      rows
+      dataRows,
+      `openHR Weekly Pay-Run (${wk.weekStart} to ${wk.weekEnd})`
     );
-    PayrollStore.showToast(`Downloaded ${filename}`, 'success');
   }
 
-  /* --------------------------------------------------------------------------
-   * 3. Dept of Employment & Labour uFiling Bulk Declaration CSV
-   *    (Assigns Mon–Sun weekly pay runs by Sunday period-end date so monthly
-   *     declared hours reconcile 1-to-1 with weekly remuneration)
-   * -------------------------------------------------------------------------- */
-  function splitFullNameForUfiling(fullName) {
-    const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
-    if (parts.length === 0) return { firstNames: '', surname: '' };
-    if (parts.length === 1) return { firstNames: parts[0], surname: parts[0] };
-    const surname = parts[parts.length - 1];
-    const firstNames = parts.slice(0, -1).join(' ');
-    return { firstNames, surname };
+  function exportOpenHRMonthly() {
+    const meta = PayrollStore.getActiveStoreMeta();
+    const mo = computeMonthlyPayroll();
+    const headers = [
+      'Branch Code', 'Payroll Month', 'Pay Date', 'Pilot #', 'Employee Name',
+      'SA ID / Passport', 'Department', 'P&L Group', 'Basic Salary (R)',
+      'Meals (R)', 'Incentive (R)', 'Gross Salary (R)', 'SARS PAYE (R)',
+      'UIF Emp 1% (R)', 'UIF Empr 1% (R)', 'SDL Empr 1% (R)',
+      'Uniform (R)', 'Loan (R)', 'Other Ded (R)', 'Net Bank EFT (R)',
+      'Bank Name', 'Account Number', 'Branch Code'
+    ];
+
+    const dataRows = mo.rows.map(r => [
+      meta.code,
+      mo.monthStr,
+      mo.payDate,
+      r.emp.pilotNumber,
+      r.emp.fullName,
+      r.emp.idNumber,
+      PayrollStore.getDeptLabel(r.emp.dept),
+      PayrollStore.getPnlDeptGroup(r.emp.dept),
+      r.basicSalary.toFixed(2),
+      r.mealAllowance.toFixed(2),
+      r.incentive.toFixed(2),
+      r.gross.toFixed(2),
+      r.paye.toFixed(2),
+      r.uifEmp.toFixed(2),
+      r.uifEmpr.toFixed(2),
+      r.sdlEmpr.toFixed(2),
+      r.uniformDed.toFixed(2),
+      r.loanDed.toFixed(2),
+      r.otherDed.toFixed(2),
+      r.netPay.toFixed(2),
+      r.emp.bankName,
+      r.emp.bankAccount,
+      r.emp.branchCode
+    ]);
+
+    downloadCsvWithPreview(
+      `${meta.code}_openHR_Monthly_${mo.monthStr}.csv`,
+      headers,
+      dataRows,
+      `openHR Monthly Salaries (${mo.monthStr})`
+    );
   }
 
-  function exportUfilingBulkCsv() {
+  function exportUIFBulk() {
     const state = PayrollStore.getState();
     const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
-    const targetMonth = (state.activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
+    const meta = PayrollStore.getActiveStoreMeta();
+    const targetMonth = String(state.activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
 
-    // Weeks whose Sunday period-end falls in targetMonth (no straddling double-count)
+    // 1-to-1 Sunday-ending weeks attributed to targetMonth
     const monthWeeks = PayrollStore.getWeeksForMonth(targetMonth);
-    const weeklyRuns = monthWeeks.map(wkStart => PayrollEngine.calculateWeeklyPayroll(wkStart, { store }));
-    const monthlyRun = PayrollEngine.calculateMonthlyPayroll(targetMonth, { store });
+    const weeklyRuns = monthWeeks.map(wkMon => computeWeeklyPayroll(wkMon));
+    const monthlyRun = computeMonthlyPayroll(targetMonth);
 
-    const aggMap = new Map();
+    const headers = [
+      'Payroll Month', 'ID / Passport Number', 'Surname & Full Name', 'Date of Birth',
+      'Employment Start Date', 'Employment End Date', 'Non-Contribution Reason Code',
+      'Declared Hours Worked', 'Taxable Remuneration (R)', 'Total UIF Contribution 2% (R)',
+      'Bank Branch Code', 'Bank Account Number'
+    ];
 
-    function ensureEmpRecord(emp) {
-      if (!aggMap.has(emp.id)) {
-        const nameParts = splitFullNameForUfiling(emp.fullName);
+    const dataRows = [];
+
+    (store.employees || []).forEach(emp => {
+      if (emp.payType === 'MONTHLY_SALARY') {
+        const mRow = monthlyRun.rows.find(r => r.emp.id === emp.id);
+        if (!mRow && emp.status !== 'ACTIVE') return;
+        const hrs = mRow ? (mRow.hours.totalHours > 0 ? mRow.hours.totalHours : 195) : 0;
+        const remun = mRow ? mRow.gross : 0;
+        const uifTotal = mRow ? round2(mRow.uifEmp + mRow.uifEmpr) : 0;
         const idInfo = PayrollStore.extractDobAndAgeFromSaId(emp.idNumber, `${targetMonth}-28`);
-        aggMap.set(emp.id, {
+        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : '');
+
+        dataRows.push([
+          targetMonth,
+          emp.idNumber,
+          emp.fullName,
+          idInfo.dob,
+          emp.startDate,
+          emp.endDate,
+          reason,
+          hrs.toFixed(2),
+          remun.toFixed(2),
+          uifTotal.toFixed(2),
+          emp.branchCode,
+          emp.bankAccount
+        ]);
+      } else {
+        let aggHrs = 0;
+        let aggRemun = 0;
+        let aggUifTotal = 0;
+        let foundInMonth = false;
+
+        weeklyRuns.forEach(wRun => {
+          const wRow = wRun.rows.find(r => r.emp.id === emp.id);
+          if (wRow) {
+            foundInMonth = true;
+            aggHrs = round2(aggHrs + wRow.hours.totalHours);
+            aggRemun = round2(aggRemun + wRow.taxableGross);
+            aggUifTotal = round2(aggUifTotal + wRow.uifEmp + wRow.uifEmpr);
+          }
+        });
+
+        if (!foundInMonth && emp.status !== 'ACTIVE') return;
+        const idInfo = PayrollStore.extractDobAndAgeFromSaId(emp.idNumber, `${targetMonth}-28`);
+        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : '');
+
+        dataRows.push([
+          targetMonth,
+          emp.idNumber,
+          emp.fullName,
+          idInfo.dob,
+          emp.startDate,
+          emp.endDate,
+          reason,
+          aggHrs.toFixed(2),
+          aggRemun.toFixed(2),
+          aggUifTotal.toFixed(2),
+          emp.branchCode,
+          emp.bankAccount
+        ]);
+      }
+    });
+
+    downloadCsvWithPreview(
+      `${meta.code}_DeptOfLabour_uFiling_${targetMonth}.csv`,
+      headers,
+      dataRows,
+      `Dept of Labour uFiling Declaration (${targetMonth} — ${monthWeeks.length} Sunday-ending week(s))`
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 3. Formula-Preserving xlsx-js-style Excel Exports (BOH, FOH & General)
+   * -------------------------------------------------------------------------- */
+  function buildPnLJournalWorksheet(targetMonth, meta) {
+    const monthWeeks = PayrollStore.getWeeksForMonth(targetMonth);
+    const weeklyRuns = monthWeeks.map(wkMon => computeWeeklyPayroll(wkMon));
+    const monthlyRun = computeMonthlyPayroll(targetMonth);
+
+    // Aggregate per employee across the month, grouped strictly into BOH, FOH, and General (no 48/52 split)
+    const buckets = {
+      BOH: new Map(),
+      FOH: new Map(),
+      GENERAL: new Map()
+    };
+
+    function upsertBucket(emp) {
+      const grp = PayrollStore.getPnlDeptGroup(emp.dept);
+      const targetMap = buckets[grp] || buckets.GENERAL;
+      if (!targetMap.has(emp.id)) {
+        targetMap.set(emp.id, {
           emp,
-          idNumber: String(emp.idNumber || '').replace(/\s+/g, ''),
-          surname: nameParts.surname,
-          firstNames: nameParts.firstNames,
-          dob: idInfo.valid ? idInfo.dob : '',
-          startDate: emp.startDate || '',
-          endDate: emp.endDate || '',
-          grossRemuneration: 0,
-          uifRemuneration: 0,
-          uifContributionTotal: 0,
-          hoursWorked: 0
+          deptLabel: PayrollStore.getDeptLabel(emp.dept),
+          pnlGroup: grp,
+          wages: 0,
+          overtime: 0,
+          taxi: 0,
+          meals: 0,
+          bonus: 0,
+          uifEmpr: 0,
+          sdlEmpr: 0
         });
       }
-      return aggMap.get(emp.id);
+      return targetMap.get(emp.id);
     }
 
-    // 1. Aggregate weekly wage runs ending in targetMonth
-    weeklyRuns.forEach(run => {
-      run.lines.forEach(line => {
-        const emp = (store.employees || []).find(e => e.id === line.employeeId);
-        if (!emp) return;
-        const rec = ensureEmpRecord(emp);
-        const lineHours = round2(
-          line.normalHours + line.sundayHours + line.overtimeHours + line.publicHolidayHours + line.leaveHours
-        );
-        rec.grossRemuneration = round2(rec.grossRemuneration + line.grossRemuneration);
-        rec.uifRemuneration = round2(rec.uifRemuneration + line.uifCappedRemuneration);
-        rec.uifContributionTotal = round2(rec.uifContributionTotal + line.uifEmployee + line.uifEmployer);
-        rec.hoursWorked = round2(rec.hoursWorked + lineHours);
+    weeklyRuns.forEach(wRun => {
+      wRun.rows.forEach(r => {
+        const item = upsertBucket(r.emp);
+        item.wages = round2(item.wages + r.basePay);
+        item.overtime = round2(item.overtime + r.premiumPay);
+        item.taxi = round2(item.taxi + r.taxiAmount);
+        item.meals = round2(item.meals + r.mealAllowance);
+        item.bonus = round2(item.bonus + r.bonus);
+        item.uifEmpr = round2(item.uifEmpr + r.uifEmpr);
       });
     });
 
-    // 2. Aggregate monthly salaried employees for targetMonth
-    monthlyRun.lines.forEach(line => {
-      const emp = (store.employees || []).find(e => e.id === line.employeeId);
-      if (!emp) return;
-      const rec = ensureEmpRecord(emp);
-      rec.grossRemuneration = round2(rec.grossRemuneration + line.grossSalary);
-      rec.uifRemuneration = round2(rec.uifRemuneration + line.uifCappedRemuneration);
-      rec.uifContributionTotal = round2(rec.uifContributionTotal + line.uifEmployee + line.uifEmployer);
-      rec.hoursWorked = round2(rec.hoursWorked + (line.posHoursLogged > 0 ? line.posHoursLogged : 195));
+    monthlyRun.rows.forEach(r => {
+      const item = upsertBucket(r.emp);
+      item.wages = round2(item.wages + r.basicSalary);
+      item.meals = round2(item.meals + r.mealAllowance);
+      item.bonus = round2(item.bonus + r.incentive);
+      item.uifEmpr = round2(item.uifEmpr + r.uifEmpr);
+      item.sdlEmpr = round2(item.sdlEmpr + r.sdlEmpr);
     });
 
-    // 3. Include any employee resigned in targetMonth with zero pay so termination code is declared
-    (store.employees || []).forEach(emp => {
-      if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate.startsWith(targetMonth)) {
-        ensureEmpRecord(emp);
+    const aoa = [
+      [`${meta.name} (${meta.code}) — P&L Labour Cost Journal (${targetMonth})`],
+      [`Includes ${monthWeeks.length} Sunday-ending weekly run(s) + Monthly Salaried Payroll | Grouped by BOH, FOH & General`],
+      [],
+      ['P&L Category', 'Department', 'Pilot #', 'Employee Name', 'Base Wages / Salary (R)', 'OT / Sun / PH (R)', 'Night Taxi (R)', 'Staff Meals (R)', 'Bonus / Incentive (R)', 'Employer UIF 1% (R)', 'Employer SDL 1% (R)', 'Total P&L Cost (R)']
+    ];
+
+    const subtotalRows = [];
+
+    [
+      { key: 'BOH', title: 'BACK OF HOUSE (BOH)' },
+      { key: 'FOH', title: 'FRONT OF HOUSE (FOH)' },
+      { key: 'GENERAL', title: 'GENERAL & MANAGEMENT' }
+    ].forEach(section => {
+      const items = Array.from(buckets[section.key].values()).filter(
+        it => (it.wages + it.overtime + it.taxi + it.meals + it.bonus + it.uifEmpr + it.sdlEmpr) > 0
+      );
+
+      aoa.push([section.title]);
+      const startExcelRow = aoa.length + 1;
+
+      if (items.length === 0) {
+        aoa.push([section.key, '-', '-', 'No labour cost recorded', 0, 0, 0, 0, 0, 0, 0, { f: `SUM(E${aoa.length + 1}:K${aoa.length + 1})` }]);
+      } else {
+        items.forEach(it => {
+          const rNum = aoa.length + 1;
+          aoa.push([
+            section.key,
+            it.deptLabel,
+            it.emp.pilotNumber,
+            it.emp.fullName,
+            it.wages,
+            it.overtime,
+            it.taxi,
+            it.meals,
+            it.bonus,
+            it.uifEmpr,
+            it.sdlEmpr,
+            { f: `ROUND(SUM(E${rNum}:K${rNum}),2)` }
+          ]);
+        });
+      }
+
+      const endExcelRow = aoa.length;
+      const subRowNum = aoa.length + 1;
+      subtotalRows.push(subRowNum);
+
+      aoa.push([
+        `SUBTOTAL — ${section.title}`,
+        '',
+        '',
+        '',
+        { f: `ROUND(SUM(E${startExcelRow}:E${endExcelRow}),2)` },
+        { f: `ROUND(SUM(F${startExcelRow}:F${endExcelRow}),2)` },
+        { f: `ROUND(SUM(G${startExcelRow}:G${endExcelRow}),2)` },
+        { f: `ROUND(SUM(H${startExcelRow}:H${endExcelRow}),2)` },
+        { f: `ROUND(SUM(I${startExcelRow}:I${endExcelRow}),2)` },
+        { f: `ROUND(SUM(J${startExcelRow}:J${endExcelRow}),2)` },
+        { f: `ROUND(SUM(K${startExcelRow}:K${endExcelRow}),2)` },
+        { f: `ROUND(SUM(L${startExcelRow}:L${endExcelRow}),2)` }
+      ]);
+      aoa.push([]);
+    });
+
+    const grandRowNum = aoa.length + 1;
+    const sumRefs = col => subtotalRows.map(r => `${col}${r}`).join('+');
+    aoa.push([
+      'GRAND TOTAL LABOUR COST (BOH + FOH + GENERAL)',
+      '',
+      '',
+      '',
+      { f: `ROUND(${sumRefs('E')},2)` },
+      { f: `ROUND(${sumRefs('F')},2)` },
+      { f: `ROUND(${sumRefs('G')},2)` },
+      { f: `ROUND(${sumRefs('H')},2)` },
+      { f: `ROUND(${sumRefs('I')},2)` },
+      { f: `ROUND(${sumRefs('J')},2)` },
+      { f: `ROUND(${sumRefs('K')},2)` },
+      { f: `ROUND(${sumRefs('L')},2)` }
+    ]);
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 24 }, { wch: 20 }, { wch: 10 }, { wch: 26 },
+      { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 15 },
+      { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }
+    ];
+
+    // Style header & subtotal rows
+    for (let c = 0; c < 12; c++) {
+      const hdrRef = XLSX.utils.encode_cell({ r: 3, c });
+      if (ws[hdrRef]) {
+        ws[hdrRef].s = {
+          font: { bold: true, color: { rgb: 'FFFFFF' } },
+          fill: { fgColor: { rgb: '3D5973' } }
+        };
+      }
+      const grandRef = XLSX.utils.encode_cell({ r: grandRowNum - 1, c });
+      if (ws[grandRef]) {
+        ws[grandRef].s = {
+          font: { bold: true, color: { rgb: '1E3B56' } },
+          fill: { fgColor: { rgb: 'DCE7F2' } },
+          numFmt: '#,##0.00'
+        };
+      }
+    }
+
+    subtotalRows.forEach(rNum => {
+      for (let c = 0; c < 12; c++) {
+        const ref = XLSX.utils.encode_cell({ r: rNum - 1, c });
+        if (ws[ref]) {
+          ws[ref].s = {
+            font: { bold: true },
+            fill: { fgColor: { rgb: 'EDF3F8' } },
+            numFmt: '#,##0.00'
+          };
+        }
       }
     });
 
-    const records = Array.from(aggMap.values()).filter(
-      r => r.grossRemuneration > 0 || r.hoursWorked > 0 || (r.endDate && r.endDate.startsWith(targetMonth))
-    );
+    return ws;
+  }
 
-    if (records.length === 0) {
-      PayrollStore.showToast(`No weekly runs (Sunday ending in ${targetMonth}) or monthly salaries found for uFiling.`, 'warning');
+  function exportPnLJournal() {
+    if (typeof XLSX === 'undefined') {
+      PayrollStore.showToast('Excel library (xlsx-js-style) is not loaded.', 'error');
       return;
     }
-
-    records.sort((a, b) => a.surname.localeCompare(b.surname) || a.firstNames.localeCompare(b.firstNames));
-
-    const headers = [
-      'Payroll_Month',
-      'ID_or_Passport_Number',
-      'Surname',
-      'First_Names',
-      'Date_of_Birth',
-      'Employment_Start_Date',
-      'Employment_End_Date',
-      'Non_Contribution_Reason_Code',
-      'Gross_Remuneration_ZAR',
-      'Remuneration_Subject_To_UIF_ZAR',
-      'Total_UIF_Contribution_2Pct_ZAR',
-      'Total_Hours_Worked'
-    ];
-
-    const rows = records.map(r => {
-      const emp = r.emp;
-      let reasonCode = emp.uifNonContribReason || '';
-      if (!reasonCode) {
-        if (emp.status === 'RESIGNED' || (r.endDate && r.endDate.startsWith(targetMonth))) {
-          reasonCode = '05'; // 05 = Resigned
-        } else if (emp.uifExempt || r.uifContributionTotal === 0) {
-          reasonCode = '08'; // Exempt / Non-contributor
-        }
-      }
-
-      return [
-        targetMonth,
-        r.idNumber,
-        r.surname,
-        r.firstNames,
-        r.dob,
-        r.startDate,
-        r.endDate,
-        reasonCode,
-        r.grossRemuneration.toFixed(2),
-        r.uifRemuneration.toFixed(2),
-        r.uifContributionTotal.toFixed(2),
-        r.hoursWorked.toFixed(2)
-      ];
-    });
-
-    const totalUif2Pct = round2(records.reduce((s, r) => s + r.uifContributionTotal, 0));
-    const filename = `${storeMeta.code}_uFiling_Bulk_Declaration_${targetMonth}.csv`;
-    downloadCsvWithBom(headers, rows, filename);
-    renderExportPreview(
-      `Dept of Labour uFiling Bulk Declaration CSV (${targetMonth})`,
-      `Weeks included (Sunday in ${targetMonth}): ${monthWeeks.join(', ') || 'None'} • Combined 2% UIF: ${PayrollStore.formatZar(totalUif2Pct)}`,
-      headers,
-      rows
-    );
-    PayrollStore.showToast(`Downloaded ${filename}`, 'success');
-  }
-
-  /* --------------------------------------------------------------------------
-   * 4. Formula-Preserving xlsx-js-style Excel Exports
-   * -------------------------------------------------------------------------- */
-  function ensureXlsxLoaded() {
-    if (typeof window.XLSX === 'undefined') {
-      PayrollStore.showToast('Excel library (xlsx-js-style) is not loaded. Refresh the page.', 'error');
-      return false;
-    }
-    return true;
-  }
-
-  function makeCellStyle(opts) {
-    const o = opts || {};
-    const style = {
-      font: {
-        name: 'Calibri',
-        sz: o.sz || 10,
-        bold: Boolean(o.bold),
-        color: { rgb: o.fontColor || '1E293B' }
-      },
-      alignment: {
-        horizontal: o.align || 'left',
-        vertical: 'center',
-        wrapText: Boolean(o.wrap)
-      }
-    };
-    if (o.fillRgb) {
-      style.fill = { patternType: 'solid', fgColor: { rgb: o.fillRgb } };
-    }
-    if (o.border) {
-      const side = { style: 'thin', color: { rgb: 'CBD5E1' } };
-      style.border = { top: side, bottom: side, left: side, right: side };
-    }
-    if (o.totalBorder) {
-      style.border = {
-        top: { style: 'thin', color: { rgb: '475569' } },
-        bottom: { style: 'double', color: { rgb: '1E293B' } }
-      };
-    }
-    if (o.numFmt) {
-      style.numFmt = o.numFmt;
-    }
-    return style;
-  }
-
-  function exportPnLJournalExcel() {
-    if (!ensureXlsxLoaded()) return;
-
     const state = PayrollStore.getState();
-    const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
-    const targetMonth = (state.activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
-    const activeWeek = state.activeWeekStart;
-
-    const wkRun = PayrollEngine.calculateWeeklyPayroll(activeWeek, { store });
-    const monthWeeks = PayrollStore.getWeeksForMonth(targetMonth);
-    const monthWkRuns = monthWeeks.map(w => PayrollEngine.calculateWeeklyPayroll(w, { store }));
-    const moRun = PayrollEngine.calculateMonthlyPayroll(targetMonth, { store });
-
-    // Bucket helpers for BOH vs FOH vs Shared Managers (48% BOH / 52% FOH)
-    function summarizeWeeklyLines(lines) {
-      const buckets = {
-        bohWages: 0,
-        bohTaxi: 0,
-        bohUifEr: 0,
-        fohWages: 0,
-        fohTaxi: 0,
-        fohUifEr: 0,
-        mgrWages: 0,
-        mgrTaxi: 0,
-        mgrUifEr: 0
-      };
-      lines.forEach(l => {
-        const isMgr = String(l.dept || '').startsWith('MANAGER');
-        if (isMgr && l.pnlDeptGroup === 'SPLIT') {
-          buckets.mgrWages = round2(buckets.mgrWages + l.grossRemuneration);
-          buckets.mgrTaxi = round2(buckets.mgrTaxi + l.taxiAllowance);
-          buckets.mgrUifEr = round2(buckets.mgrUifEr + l.uifEmployer);
-        } else if (l.pnlDeptGroup === 'BOH') {
-          buckets.bohWages = round2(buckets.bohWages + l.grossRemuneration);
-          buckets.bohTaxi = round2(buckets.bohTaxi + l.taxiAllowance);
-          buckets.bohUifEr = round2(buckets.bohUifEr + l.uifEmployer);
-        } else {
-          buckets.fohWages = round2(buckets.fohWages + l.grossRemuneration);
-          buckets.fohTaxi = round2(buckets.fohTaxi + l.taxiAllowance);
-          buckets.fohUifEr = round2(buckets.fohUifEr + l.uifEmployer);
-        }
-      });
-      return buckets;
-    }
-
-    const activeWkBuckets = summarizeWeeklyLines(wkRun.lines);
-    const allMonthWeeklyLines = monthWkRuns.reduce((acc, r) => acc.concat(r.lines), []);
-    const monthWkBuckets = summarizeWeeklyLines(allMonthWeeklyLines);
-
-    // Monthly Salaried Breakdown
-    let moBohGross = 0, moBohUifEr = 0, moBohSdlEr = 0;
-    let moFohGross = 0, moFohUifEr = 0, moFohSdlEr = 0;
-    let moSplitGross = 0, moSplitUifEr = 0, moSplitSdlEr = 0;
-
-    moRun.lines.forEach(l => {
-      if (l.pnlDeptGroup === 'BOH') {
-        moBohGross = round2(moBohGross + l.grossSalary);
-        moBohUifEr = round2(moBohUifEr + l.uifEmployer);
-        moBohSdlEr = round2(moBohSdlEr + l.sdlEmployer);
-      } else if (l.pnlDeptGroup === 'FOH') {
-        moFohGross = round2(moFohGross + l.grossSalary);
-        moFohUifEr = round2(moFohUifEr + l.uifEmployer);
-        moFohSdlEr = round2(moFohSdlEr + l.sdlEmployer);
-      } else {
-        moSplitGross = round2(moSplitGross + l.grossSalary);
-        moSplitUifEr = round2(moSplitUifEr + l.uifEmployer);
-        moSplitSdlEr = round2(moSplitSdlEr + l.sdlEmployer);
-      }
-    });
+    const meta = PayrollStore.getActiveStoreMeta();
+    const targetMonth = String(state.activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
 
     const wb = XLSX.utils.book_new();
-    const ws = {};
+    const ws = buildPnLJournalWorksheet(targetMonth, meta);
+    XLSX.utils.book_append_sheet(wb, ws, 'PnL_Labour_Journal');
 
-    function setCell(r, c, val, style) {
-      const ref = XLSX.utils.encode_cell({ r: r - 1, c: c - 1 });
-      if (val && typeof val === 'object' && val.f) {
-        ws[ref] = { t: 'n', f: val.f, s: style };
-      } else if (typeof val === 'number') {
-        ws[ref] = { t: 'n', v: val, s: style };
-      } else {
-        ws[ref] = { t: 's', v: String(val == null ? '' : val), s: style };
-      }
-    }
-
-    const titleStyle = makeCellStyle({ sz: 13, bold: true, fontColor: '1E3B56' });
-    const subStyle = makeCellStyle({ sz: 10, fontColor: '475569' });
-    const hdrStyle = makeCellStyle({ bold: true, fillRgb: 'DCE7F2', fontColor: '1E293B', border: true, align: 'center' });
-    const txtStyle = makeCellStyle({ border: true, align: 'left' });
-    const numStyle = makeCellStyle({ border: true, align: 'right', numFmt: '#,##0.00' });
-    const totTxtStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'left' });
-    const totNumStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'right', numFmt: '#,##0.00' });
-
-    setCell(1, 1, `${storeMeta.name} — P&L Wage & Salary Allocation Journal (${targetMonth})`, titleStyle);
-    setCell(2, 1, `Generated: ${PayrollStore.todayISO()} | Active Week: ${wkRun.weekStart} to ${wkRun.weekEnd} | Month Weeks Included: ${monthWeeks.length}`, subStyle);
-
-    const headers = [
-      'P&L Cost Category',
-      'BOH Direct (100%)',
-      'FOH Direct (100%)',
-      'Shared Managers (100%)',
-      'BOH Allocated (48%)',
-      'FOH Allocated (52%)',
-      'Total P&L Expense'
-    ];
-    headers.forEach((h, i) => setCell(4, i + 1, h, hdrStyle));
-
-    const journalRows = [
-      ['Active Week — Gross Wages (' + wkRun.weekStart + ')', activeWkBuckets.bohWages, activeWkBuckets.fohWages, activeWkBuckets.mgrWages],
-      ['Active Week — Night Taxi Allowance', activeWkBuckets.bohTaxi, activeWkBuckets.fohTaxi, activeWkBuckets.mgrTaxi],
-      ['Active Week — Employer UIF (1%)', activeWkBuckets.bohUifEr, activeWkBuckets.fohUifEr, activeWkBuckets.mgrUifEr],
-      ['Month Weekly Runs — Gross Wages (' + monthWeeks.length + ' wks)', monthWkBuckets.bohWages, monthWkBuckets.fohWages, monthWkBuckets.mgrWages],
-      ['Month Weekly Runs — Night Taxi Allowance', monthWkBuckets.bohTaxi, monthWkBuckets.fohTaxi, monthWkBuckets.mgrTaxi],
-      ['Month Weekly Runs — Employer UIF (1%)', monthWkBuckets.bohUifEr, monthWkBuckets.fohUifEr, monthWkBuckets.mgrUifEr],
-      ['Monthly Salaries — Gross Remuneration (' + targetMonth + ')', moBohGross, moFohGross, moSplitGross],
-      ['Monthly Salaries — Employer UIF (1%)', moBohUifEr, moFohUifEr, moSplitUifEr],
-      ['Monthly Salaries — Employer SDL (1%)', moBohSdlEr, moFohSdlEr, moSplitSdlEr]
-    ];
-
-    journalRows.forEach((jr, idx) => {
-      const r = 5 + idx;
-      setCell(r, 1, jr[0], txtStyle);
-      setCell(r, 2, jr[1], numStyle);
-      setCell(r, 3, jr[2], numStyle);
-      setCell(r, 4, jr[3], numStyle);
-      // BOH Allocated = BOH Direct + 48% of Shared Managers
-      setCell(r, 5, { f: `ROUND(B${r}+(D${r}*0.48),2)` }, numStyle);
-      // FOH Allocated = FOH Direct + 52% of Shared Managers
-      setCell(r, 6, { f: `ROUND(C${r}+(D${r}*0.52),2)` }, numStyle);
-      // Total P&L Expense = BOH Allocated + FOH Allocated
-      setCell(r, 7, { f: `ROUND(E${r}+F${r},2)` }, numStyle);
-    });
-
-    // Total Monthly P&L Labour Row (Rows 8 to 13 = Month Weekly Runs + Monthly Salaries)
-    const totRow = 14;
-    setCell(totRow, 1, `TOTAL MONTHLY P&L LABOUR (${targetMonth})`, totTxtStyle);
-    for (let c = 2; c <= 7; c++) {
-      const colLet = XLSX.utils.encode_col(c - 1);
-      setCell(totRow, c, { f: `ROUND(SUM(${colLet}8:${colLet}13),2)` }, totNumStyle);
-    }
-
-    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: totRow - 1, c: 6 } });
-    ws['!cols'] = [
-      { wch: 44 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 20 }, { wch: 20 }
-    ];
-
-    XLSX.utils.book_append_sheet(wb, ws, 'P&L Labour Journal');
-
-    const filename = `${storeMeta.code}_PnL_Labour_Journal_${targetMonth}.xlsx`;
+    const filename = `${meta.code}_PnL_Labour_Journal_${targetMonth}.xlsx`;
     XLSX.writeFile(wb, filename);
-
-    // Render onscreen preview
-    const previewRows = journalRows.map(jr => {
-      const bohAlloc = round2(jr[1] + jr[3] * 0.48);
-      const fohAlloc = round2(jr[2] + jr[3] * 0.52);
-      const tot = round2(bohAlloc + fohAlloc);
-      return [
-        jr[0],
-        jr[1].toFixed(2),
-        jr[2].toFixed(2),
-        jr[3].toFixed(2),
-        bohAlloc.toFixed(2),
-        fohAlloc.toFixed(2),
-        tot.toFixed(2)
-      ];
-    });
-    renderExportPreview(
-      `BOH / FOH / Managers P&L Journal (${targetMonth})`,
-      `File: ${filename} • Shared Managers allocated 48% BOH / 52% FOH with live Excel SUM/ROUND formulas`,
-      headers,
-      previewRows
-    );
-    PayrollStore.showToast(`Downloaded ${filename}`, 'success');
+    PayrollStore.showToast(`Exported ${filename} (BOH, FOH & General).`, 'success');
   }
 
-  function exportFullMasterWorkbook() {
-    if (!ensureXlsxLoaded()) return;
-
+  function exportFullWorkbook() {
+    if (typeof XLSX === 'undefined') {
+      PayrollStore.showToast('Excel library (xlsx-js-style) is not loaded.', 'error');
+      return;
+    }
     const state = PayrollStore.getState();
-    const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
-
-    const tsSheet = HoursRules.calculateWeeklyTimesheet(state.activeWeekStart, { store });
-    const wkRun = PayrollEngine.calculateWeeklyPayroll(state.activeWeekStart, { store });
-    const moRun = PayrollEngine.calculateMonthlyPayroll(state.activePayrollMonth, { store });
+    const meta = PayrollStore.getActiveStoreMeta();
+    const monIso = state.activeWeekStart || PayrollStore.getMondayOfWeek(PayrollStore.todayISO());
+    const targetMonth = String(state.activePayrollMonth || monIso.slice(0, 7)).slice(0, 7);
 
     const wb = XLSX.utils.book_new();
 
-    const titleStyle = makeCellStyle({ sz: 13, bold: true, fontColor: '1E3B56' });
-    const subStyle = makeCellStyle({ sz: 10, fontColor: '475569' });
-    const hdrStyle = makeCellStyle({ bold: true, fillRgb: 'DCE7F2', fontColor: '1E293B', border: true, align: 'center' });
-    const txtStyle = makeCellStyle({ border: true, align: 'left' });
-    const ctrStyle = makeCellStyle({ border: true, align: 'center' });
-    const hrsStyle = makeCellStyle({ border: true, align: 'right', numFmt: '0.00' });
-    const intStyle = makeCellStyle({ border: true, align: 'right', numFmt: '#,##0' });
-    const curStyle = makeCellStyle({ border: true, align: 'right', numFmt: '#,##0.00' });
-    const totTxtStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'left' });
-    const totHrsStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'right', numFmt: '0.00' });
-    const totIntStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'right', numFmt: '#,##0' });
-    const totCurStyle = makeCellStyle({ bold: true, fillRgb: 'E5F3EC', fontColor: '1E523A', totalBorder: true, align: 'right', numFmt: '#,##0.00' });
-
-    function writeCell(ws, r, c, val, style) {
-      const ref = XLSX.utils.encode_cell({ r: r - 1, c: c - 1 });
-      if (val && typeof val === 'object' && val.f) {
-        ws[ref] = { t: 'n', f: val.f, s: style };
-      } else if (typeof val === 'number') {
-        ws[ref] = { t: 'n', v: val, s: style };
-      } else {
-        ws[ref] = { t: 's', v: String(val == null ? '' : val), s: style };
-      }
-    }
-
-    /* ---------------- TAB 1: WEEKLY HOURS ---------------- */
-    const ws1 = {};
-    writeCell(ws1, 1, 1, `${storeMeta.name} — Weekly Timesheet Hours (${tsSheet.weekStart} to ${tsSheet.weekEnd})`, titleStyle);
-    writeCell(ws1, 2, 1, `Generated: ${PayrollStore.todayISO()}`, subStyle);
-
-    const h1 = [
-      'Pilot #', 'Employee Name', 'Dept',
-      'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
-      'Normal Hrs', 'OT 1.5x Hrs', 'Sun 1.5x Hrs', 'PH 2.0x Hrs', 'Total Hrs', 'Taxi Trips'
+    // Sheet 1: Weekly Timesheet Hours
+    const ts = HoursRules.calculateWeeklyTimesheet(monIso, 'ALL');
+    const hrsAoa = [
+      [`${meta.name} — Weekly Timesheet Hours (${ts.weekStart} to ${ts.weekEnd})`],
+      [],
+      ['Pilot #', 'Employee Name', 'Department', 'P&L Group', 'Normal Hrs', 'OT 1.5x', 'Sunday 1.5x', 'Public Holiday 2.0x', 'Total Paid Hrs', 'Taxi Trips']
     ];
-    h1.forEach((h, i) => writeCell(ws1, 4, i + 1, h, hdrStyle));
-
-    tsSheet.rows.forEach((row, idx) => {
-      const r = 5 + idx;
-      writeCell(ws1, r, 1, row.pilotNumber || '-', ctrStyle);
-      writeCell(ws1, r, 2, row.fullName, txtStyle);
-      writeCell(ws1, r, 3, row.dept, ctrStyle);
-      row.dailyList.forEach((dc, dIdx) => {
-        writeCell(ws1, r, 4 + dIdx, round2(dc.decimalHours || 0), hrsStyle);
-      });
-      writeCell(ws1, r, 11, round2(row.normalHours), hrsStyle);
-      writeCell(ws1, r, 12, round2(row.overtimeHours), hrsStyle);
-      writeCell(ws1, r, 13, round2(row.sundayHours), hrsStyle);
-      writeCell(ws1, r, 14, round2(row.publicHolidayHours), hrsStyle);
-      writeCell(ws1, r, 15, { f: `ROUND(SUM(D${r}:J${r}),2)` }, hrsStyle);
-      writeCell(ws1, r, 16, row.taxiTrips || 0, intStyle);
+    ts.rows.forEach(r => {
+      const rowNum = hrsAoa.length + 1;
+      hrsAoa.push([
+        r.emp.pilotNumber,
+        r.emp.fullName,
+        PayrollStore.getDeptLabel(r.emp.dept),
+        PayrollStore.getPnlDeptGroup(r.emp.dept),
+        r.normalHours,
+        r.otHours,
+        r.sunHours,
+        r.phHours,
+        { f: `ROUND(SUM(E${rowNum}:H${rowNum}),2)` },
+        r.taxiTrips
+      ]);
     });
-
-    const end1 = Math.max(5, 4 + tsSheet.rows.length);
-    const tot1 = end1 + 1;
-    writeCell(ws1, tot1, 1, '', totTxtStyle);
-    writeCell(ws1, tot1, 2, 'TOTAL WEEKLY HOURS', totTxtStyle);
-    writeCell(ws1, tot1, 3, '', totTxtStyle);
-    for (let c = 4; c <= 15; c++) {
-      const colLet = XLSX.utils.encode_col(c - 1);
-      writeCell(ws1, tot1, c, tsSheet.rows.length > 0 ? { f: `ROUND(SUM(${colLet}5:${colLet}${end1}),2)` } : 0, totHrsStyle);
+    if (ts.rows.length > 0) {
+      const endR = hrsAoa.length;
+      hrsAoa.push([
+        'TOTAL', '', '', '',
+        { f: `ROUND(SUM(E4:E${endR}),2)` },
+        { f: `ROUND(SUM(F4:F${endR}),2)` },
+        { f: `ROUND(SUM(G4:G${endR}),2)` },
+        { f: `ROUND(SUM(H4:H${endR}),2)` },
+        { f: `ROUND(SUM(I4:I${endR}),2)` },
+        { f: `SUM(J4:J${endR})` }
+      ]);
     }
-    writeCell(ws1, tot1, 16, tsSheet.rows.length > 0 ? { f: `SUM(P5:P${end1})` } : 0, totIntStyle);
+    const wsHrs = XLSX.utils.aoa_to_sheet(hrsAoa);
+    XLSX.utils.book_append_sheet(wb, wsHrs, 'Weekly_Hours');
 
-    ws1['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: tot1 - 1, c: 15 } });
-    ws1['!cols'] = [
-      { wch: 9 }, { wch: 26 }, { wch: 15 },
-      { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 },
-      { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 10 }
+    // Sheet 2: Weekly Wages
+    const wk = computeWeeklyPayroll(monIso);
+    const wkAoa = [
+      [`${meta.name} — Weekly Wage Run (${wk.weekStart} to ${wk.weekEnd})`],
+      [],
+      ['Pilot #', 'Employee Name', 'Department', 'Base Pay', 'OT/Sun/PH', 'Night Taxi', 'Meals', 'Bonus', 'Gross Pay', 'UIF 1%', 'Uniform', 'Loan', 'Breakage', 'Other Ded', 'Net Pay', 'Cash 10%', 'Bank EFT 90%']
     ];
-    XLSX.utils.book_append_sheet(wb, ws1, '1. Weekly Hours');
-
-    /* ---------------- TAB 2: WEEKLY WAGES & 10% CASH DRAW ---------------- */
-    const ws2 = {};
-    writeCell(ws2, 1, 1, `${storeMeta.name} — Weekly Wages & 10% Cash Draw (${wkRun.weekStart} to ${wkRun.weekEnd})`, titleStyle);
-    writeCell(ws2, 2, 1, `Generated: ${PayrollStore.todayISO()}`, subStyle);
-
-    const h2 = [
-      'Pilot #', 'Employee Name', 'Dept', 'Pay Type', 'Rate (R)',
-      'Normal Pay', 'Sun 1.5x Pay', 'OT 1.5x Pay', 'PH 2.0x Pay', 'Leave Pay',
-      'Night Taxi', 'Bonus & Meal', 'Gross Remun.',
-      'UIF (1%)', 'Brk/Uni/Other', 'Loan Ded.',
-      'Net EFT Pay', '10% Cash Draw', '90% Bank EFT'
-    ];
-    h2.forEach((h, i) => writeCell(ws2, 4, i + 1, h, hdrStyle));
-
-    wkRun.lines.forEach((l, idx) => {
-      const r = 5 + idx;
-      writeCell(ws2, r, 1, l.pilotNumber || '-', ctrStyle);
-      writeCell(ws2, r, 2, l.fullName, txtStyle);
-      writeCell(ws2, r, 3, l.dept, ctrStyle);
-      writeCell(ws2, r, 4, l.payType, ctrStyle);
-      writeCell(ws2, r, 5, l.rate, curStyle);
-      writeCell(ws2, r, 6, l.normalPay, curStyle);
-      writeCell(ws2, r, 7, l.sundayPay, curStyle);
-      writeCell(ws2, r, 8, l.overtimePay, curStyle);
-      writeCell(ws2, r, 9, l.phPay, curStyle);
-      writeCell(ws2, r, 10, l.leavePay, curStyle);
-      writeCell(ws2, r, 11, l.taxiAllowance, curStyle);
-      writeCell(ws2, r, 12, round2(l.bonus + l.mealAllowance), curStyle);
-      writeCell(ws2, r, 13, { f: `ROUND(SUM(F${r}:J${r})+L${r},2)` }, curStyle);
-      writeCell(ws2, r, 14, l.uifEmployee, curStyle);
-      writeCell(ws2, r, 15, l.brkUniTotal, curStyle);
-      writeCell(ws2, r, 16, l.loanDed, curStyle);
-      writeCell(ws2, r, 17, { f: `ROUND(MAX(0,M${r}+K${r}-SUM(N${r}:P${r})),2)` }, curStyle);
-      writeCell(ws2, r, 18, { f: `ROUND(Q${r}*0.10,2)` }, curStyle);
-      writeCell(ws2, r, 19, { f: `ROUND(Q${r}-R${r},2)` }, curStyle);
+    wk.rows.forEach(r => {
+      const rn = wkAoa.length + 1;
+      wkAoa.push([
+        r.emp.pilotNumber,
+        r.emp.fullName,
+        PayrollStore.getDeptLabel(r.emp.dept),
+        r.basePay,
+        r.premiumPay,
+        r.taxiAmount,
+        r.mealAllowance,
+        r.bonus,
+        { f: `ROUND(SUM(D${rn}:H${rn}),2)` },
+        r.uifEmp,
+        r.uniformDed,
+        r.loanDed,
+        r.breakageDed,
+        r.otherDed,
+        { f: `ROUND(I${rn}-SUM(J${rn}:N${rn}),2)` },
+        { f: `ROUND(O${rn}*0.1,2)` },
+        { f: `ROUND(O${rn}-P${rn},2)` }
+      ]);
     });
-
-    const end2 = Math.max(5, 4 + wkRun.lines.length);
-    const tot2 = end2 + 1;
-    writeCell(ws2, tot2, 1, '', totTxtStyle);
-    writeCell(ws2, tot2, 2, 'TOTAL WEEKLY WAGES', totTxtStyle);
-    writeCell(ws2, tot2, 3, '', totTxtStyle);
-    writeCell(ws2, tot2, 4, '', totTxtStyle);
-    writeCell(ws2, tot2, 5, '', totTxtStyle);
-    for (let c = 6; c <= 19; c++) {
-      const colLet = XLSX.utils.encode_col(c - 1);
-      writeCell(ws2, tot2, c, wkRun.lines.length > 0 ? { f: `ROUND(SUM(${colLet}5:${colLet}${end2}),2)` } : 0, totCurStyle);
+    if (wk.rows.length > 0) {
+      const endR = wkAoa.length;
+      wkAoa.push([
+        'TOTAL', '', '',
+        { f: `ROUND(SUM(D4:D${endR}),2)` },
+        { f: `ROUND(SUM(E4:E${endR}),2)` },
+        { f: `ROUND(SUM(F4:F${endR}),2)` },
+        { f: `ROUND(SUM(G4:G${endR}),2)` },
+        { f: `ROUND(SUM(H4:H${endR}),2)` },
+        { f: `ROUND(SUM(I4:I${endR}),2)` },
+        { f: `ROUND(SUM(J4:J${endR}),2)` },
+        { f: `ROUND(SUM(K4:K${endR}),2)` },
+        { f: `ROUND(SUM(L4:L${endR}),2)` },
+        { f: `ROUND(SUM(M4:M${endR}),2)` },
+        { f: `ROUND(SUM(N4:N${endR}),2)` },
+        { f: `ROUND(SUM(O4:O${endR}),2)` },
+        { f: `ROUND(SUM(P4:P${endR}),2)` },
+        { f: `ROUND(SUM(Q4:Q${endR}),2)` }
+      ]);
     }
+    const wsWk = XLSX.utils.aoa_to_sheet(wkAoa);
+    XLSX.utils.book_append_sheet(wb, wsWk, 'Weekly_Wages');
 
-    ws2['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: tot2 - 1, c: 18 } });
-    ws2['!cols'] = [
-      { wch: 9 }, { wch: 25 }, { wch: 14 }, { wch: 15 }, { wch: 11 },
-      { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 11 },
-      { wch: 11 }, { wch: 12 }, { wch: 13 },
-      { wch: 10 }, { wch: 12 }, { wch: 11 },
-      { wch: 13 }, { wch: 13 }, { wch: 13 }
+    // Sheet 3: Monthly Salaries
+    const mo = computeMonthlyPayroll(targetMonth);
+    const moAoa = [
+      [`${meta.name} — Monthly Salaries & PAYE (${mo.monthStr} | Pay Date: ${mo.payDate})`],
+      [],
+      ['Pilot #', 'Employee Name', 'Department', 'Basic Salary', 'Meals', 'Incentive', 'Gross Salary', 'SARS PAYE', 'UIF 1%', 'Uniform', 'Loan', 'Other Ded', 'Net Bank EFT']
     ];
-    XLSX.utils.book_append_sheet(wb, ws2, '2. Weekly Wages & Cash');
-
-    /* ---------------- TAB 3: MONTHLY SALARIES (SARS PAYE) ---------------- */
-    const ws3 = {};
-    writeCell(ws3, 1, 1, `${storeMeta.name} — Monthly Salaries & SARS 2026/27 PAYE (${moRun.monthStr} • Pay Date: ${moRun.payDate})`, titleStyle);
-    writeCell(ws3, 2, 1, `Generated: ${PayrollStore.todayISO()}`, subStyle);
-
-    const h3 = [
-      'Employee Name', 'ID / Passport', 'Age', 'Dept', 'POS Hrs',
-      'Basic Salary', 'Staff Meals', 'Incentive', 'Gross Salary',
-      'SARS PAYE', 'UIF Emp (1%)', 'Uni / Loan / Ded', 'Total Deductions',
-      'Net EFT Pay', 'UIF Er (1%)', 'SDL Er (1%)'
-    ];
-    h3.forEach((h, i) => writeCell(ws3, 4, i + 1, h, hdrStyle));
-
-    moRun.lines.forEach((l, idx) => {
-      const r = 5 + idx;
-      writeCell(ws3, r, 1, l.fullName, txtStyle);
-      writeCell(ws3, r, 2, l.idNumber || '-', ctrStyle);
-      writeCell(ws3, r, 3, l.ageAtPayDate != null ? l.ageAtPayDate : '-', ctrStyle);
-      writeCell(ws3, r, 4, l.dept, ctrStyle);
-      writeCell(ws3, r, 5, l.posHoursLogged, hrsStyle);
-      writeCell(ws3, r, 6, l.basicSalary, curStyle);
-      writeCell(ws3, r, 7, l.mealAllowance, curStyle);
-      writeCell(ws3, r, 8, l.incentive, curStyle);
-      writeCell(ws3, r, 9, { f: `ROUND(SUM(F${r}:H${r}),2)` }, curStyle);
-      writeCell(ws3, r, 10, l.paye, curStyle);
-      writeCell(ws3, r, 11, l.uifEmployee, curStyle);
-      writeCell(ws3, r, 12, l.uniLoanTotal, curStyle);
-      writeCell(ws3, r, 13, { f: `ROUND(SUM(J${r}:L${r}),2)` }, curStyle);
-      writeCell(ws3, r, 14, { f: `ROUND(MAX(0,I${r}-M${r}),2)` }, curStyle);
-      writeCell(ws3, r, 15, l.uifEmployer, curStyle);
-      writeCell(ws3, r, 16, l.sdlEmployer, curStyle);
+    mo.rows.forEach(r => {
+      const rn = moAoa.length + 1;
+      moAoa.push([
+        r.emp.pilotNumber,
+        r.emp.fullName,
+        PayrollStore.getDeptLabel(r.emp.dept),
+        r.basicSalary,
+        r.mealAllowance,
+        r.incentive,
+        { f: `ROUND(SUM(D${rn}:F${rn}),2)` },
+        r.paye,
+        r.uifEmp,
+        r.uniformDed,
+        r.loanDed,
+        r.otherDed,
+        { f: `ROUND(G${rn}-SUM(H${rn}:L${rn}),2)` }
+      ]);
     });
-
-    const end3 = Math.max(5, 4 + moRun.lines.length);
-    const tot3 = end3 + 1;
-    writeCell(ws3, tot3, 1, 'TOTAL MONTHLY SALARIES', totTxtStyle);
-    writeCell(ws3, tot3, 2, '', totTxtStyle);
-    writeCell(ws3, tot3, 3, '', totTxtStyle);
-    writeCell(ws3, tot3, 4, '', totTxtStyle);
-    writeCell(ws3, tot3, 5, moRun.lines.length > 0 ? { f: `ROUND(SUM(E5:E${end3}),2)` } : 0, totHrsStyle);
-    for (let c = 6; c <= 16; c++) {
-      const colLet = XLSX.utils.encode_col(c - 1);
-      writeCell(ws3, tot3, c, moRun.lines.length > 0 ? { f: `ROUND(SUM(${colLet}5:${colLet}${end3}),2)` } : 0, totCurStyle);
+    if (mo.rows.length > 0) {
+      const endR = moAoa.length;
+      moAoa.push([
+        'TOTAL', '', '',
+        { f: `ROUND(SUM(D4:D${endR}),2)` },
+        { f: `ROUND(SUM(E4:E${endR}),2)` },
+        { f: `ROUND(SUM(F4:F${endR}),2)` },
+        { f: `ROUND(SUM(G4:G${endR}),2)` },
+        { f: `ROUND(SUM(H4:H${endR}),2)` },
+        { f: `ROUND(SUM(I4:I${endR}),2)` },
+        { f: `ROUND(SUM(J4:J${endR}),2)` },
+        { f: `ROUND(SUM(K4:K${endR}),2)` },
+        { f: `ROUND(SUM(L4:L${endR}),2)` },
+        { f: `ROUND(SUM(M4:M${endR}),2)` }
+      ]);
     }
+    const wsMo = XLSX.utils.aoa_to_sheet(moAoa);
+    XLSX.utils.book_append_sheet(wb, wsMo, 'Monthly_Salaries');
 
-    ws3['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: tot3 - 1, c: 15 } });
-    ws3['!cols'] = [
-      { wch: 25 }, { wch: 16 }, { wch: 6 }, { wch: 15 }, { wch: 10 },
-      { wch: 13 }, { wch: 12 }, { wch: 12 }, { wch: 13 },
-      { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 },
-      { wch: 13 }, { wch: 12 }, { wch: 12 }
-    ];
-    XLSX.utils.book_append_sheet(wb, ws3, '3. Monthly Salaries');
+    // Sheet 4: P&L Labour Journal (BOH, FOH & General)
+    const wsPnl = buildPnLJournalWorksheet(targetMonth, meta);
+    XLSX.utils.book_append_sheet(wb, wsPnl, 'PnL_Labour_Journal');
 
-    const filename = `${storeMeta.code}_Master_Hours_Wages_${wkRun.weekStart}.xlsx`;
+    const filename = `${meta.code}_Master_Payroll_Workbook_${targetMonth}.xlsx`;
     XLSX.writeFile(wb, filename);
-
-    // Show quick preview of Weekly Wages summary
-    const previewHeaders = ['Pilot #', 'Employee', 'Dept', 'Gross', 'Total Ded.', 'Net EFT', '10% Cash', '90% Bank EFT'];
-    const previewRows = wkRun.lines.map(l => {
-      const cash10 = round2(l.netPay * 0.10);
-      const bank90 = round2(l.netPay - cash10);
-      return [
-        l.pilotNumber || '-',
-        l.fullName,
-        l.dept,
-        l.grossRemuneration.toFixed(2),
-        l.totalDeductions.toFixed(2),
-        l.netPay.toFixed(2),
-        cash10.toFixed(2),
-        bank90.toFixed(2)
-      ];
-    });
-    renderExportPreview(
-      `Complete 3-Tab Master Workbook (${wkRun.weekStart} & ${moRun.monthStr})`,
-      `File: ${filename} • Includes 1. Weekly Hours, 2. Weekly Wages & 10% Cash Draw, and 3. Monthly Salaries with live formulas`,
-      previewHeaders,
-      previewRows
-    );
-    PayrollStore.showToast(`Downloaded ${filename}`, 'success');
+    PayrollStore.showToast(`Exported ${filename} with live Excel formulas.`, 'success');
   }
 
   /* --------------------------------------------------------------------------
-   * 5. BCEA Section 32 Printable / PDF Payslip Modal Generator
+   * 4. BCEA Section 32 Printable / PDF Payslip Generator
    * -------------------------------------------------------------------------- */
-  function buildWeeklyPayslipCardHtml(line, storeMeta) {
-    const rateLabel = line.payType === 'WEEKLY_FIXED'
-      ? `${PayrollStore.formatZar(line.rate)} / week (Eff. ${PayrollStore.formatZar(line.effectiveHourlyRate)}/hr)`
-      : `${PayrollStore.formatZar(line.rate)} / hour`;
+  function buildPayslipCardHtml(item, type, meta) {
+    const isWeekly = type === 'WEEKLY';
+    const earningsRows = isWeekly
+      ? [
+          ['Normal Hours Pay', `${item.hours.normalHours.toFixed(2)} hrs`, PayrollStore.formatZar(item.basePay)],
+          ['Overtime (1.5x)', `${item.hours.otHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.otHours * item.emp.rate * 1.5))],
+          ['Sunday Pay (1.5x)', `${item.hours.sunHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.sunHours * item.emp.rate * 1.5))],
+          ['Public Holiday (2.0x)', `${item.hours.phHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.phHours * item.emp.rate * 2.0))],
+          ['Night Shift Taxi Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)],
+          ['Staff Meal Allowance', '-', PayrollStore.formatZar(item.mealAllowance)],
+          ['Performance Bonus', '-', PayrollStore.formatZar(item.bonus)]
+        ]
+      : [
+          ['Basic Monthly Salary', `${item.hours.totalHours.toFixed(2)} POS hrs`, PayrollStore.formatZar(item.basicSalary)],
+          ['Monthly Meal Allowance', '-', PayrollStore.formatZar(item.mealAllowance)],
+          ['Monthly Incentive / Bonus', '-', PayrollStore.formatZar(item.incentive)]
+        ];
 
-    const bankText = [line.bankName, line.bankAccount, line.branchCode].filter(Boolean).join(' • ') || 'On file';
+    const deductionRows = [];
+    if (!isWeekly) deductionRows.push(['SARS PAYE Income Tax', PayrollStore.formatZar(item.paye)]);
+    deductionRows.push(['UIF Employee Contribution (1%)', PayrollStore.formatZar(item.uifEmp)]);
+    if (item.uniformDed > 0) deductionRows.push([`Uniform Installment${item.uniformNote ? ` (${item.uniformNote})` : ''}`, PayrollStore.formatZar(item.uniformDed)]);
+    if (item.loanDed > 0) deductionRows.push([`Staff Loan / Advance${item.loanNote ? ` (${item.loanNote})` : ''}`, PayrollStore.formatZar(item.loanDed)]);
+    if (item.breakageDed > 0) deductionRows.push([`Breakage / Shortage${item.breakageNote ? ` (${item.breakageNote})` : ''}`, PayrollStore.formatZar(item.breakageDed)]);
+    if (item.otherDed > 0) deductionRows.push(['Other Authorized Deduction', PayrollStore.formatZar(item.otherDed)]);
 
-    const shortfallBanner = line.unrecoveredShortfall > 0
-      ? `<div style="margin-top:6px;padding:4px 8px;background:#FBEAEA;border:1px solid #ECC6C6;color:#7F2D2D;font-size:11px;font-weight:600;">Notice: Unrecovered deduction shortfall of ${PayrollStore.formatZar(line.unrecoveredShortfall)} carried forward.</div>`
-      : '';
-
-    const deferredBanner = line.breakageDeferred > 0
-      ? `<div style="margin-top:6px;padding:4px 8px;background:#FBF3E4;border:1px solid #EAD6B3;color:#73511B;font-size:11px;">BCEA Sec 34 (25% Cap): ${PayrollStore.formatZar(line.breakageDeferred)} breakage deferred to next pay period.</div>`
-      : '';
+    const payoutNote = isWeekly
+      ? `10% Cash Draw: ${PayrollStore.formatZar(item.cash10)}  |  90% Bank EFT: ${PayrollStore.formatZar(item.bank90)}`
+      : `Bank EFT: ${PayrollStore.formatZar(item.netPay)} (${item.emp.bankName || 'Bank'} ${item.emp.bankAccount || ''})`;
 
     return `
-      <div class="payslip-card bg-white border border-slate-300 rounded-md p-4 shadow-sm text-xs text-slate-800" style="break-inside: avoid; page-break-inside: avoid;">
-        <div class="flex flex-wrap justify-between items-start border-b border-slate-300 pb-2 mb-3 gap-2">
+      <div class="payslip-card bg-white border border-slate-300 rounded-lg p-4 text-xs text-slate-800 shadow-xs">
+        <div class="flex flex-wrap justify-between items-start border-b border-slate-300 pb-2.5 mb-3 gap-2">
           <div>
-            <div class="text-sm font-bold text-slate-900">${PayrollStore.escapeHtml(storeMeta.name)}</div>
-            <div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(storeMeta.location || 'South Africa')} &bull; BCEA Section 32 Itemized Payslip</div>
+            <div class="text-sm font-bold text-slate-900">${PayrollStore.escapeHtml(meta.name)}</div>
+            <div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(meta.location || 'South Africa')} &bull; BCEA Section 32 Itemized Payslip</div>
           </div>
           <div class="text-right">
-            <div class="font-bold text-slate-900">Pay Period: ${PayrollStore.escapeHtml(line.weekStart)} to ${PayrollStore.escapeHtml(line.weekEnd)}</div>
-            <div class="text-[11px] text-slate-500">Pay Date: ${PayrollStore.escapeHtml(line.weekEnd)} (Weekly Run)</div>
+            <div class="font-bold text-slate-900">${isWeekly ? 'WEEKLY WAGE PAYSLIP' : 'MONTHLY SALARY PAYSLIP'}</div>
+            <div class="text-[11px] font-mono text-slate-600">Period: ${PayrollStore.escapeHtml(item.periodStart)} to ${PayrollStore.escapeHtml(item.periodEnd)}</div>
+            <div class="text-[11px] font-mono text-slate-600">Pay Date: ${PayrollStore.escapeHtml(item.payDate)}</div>
           </div>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 border border-slate-200 rounded p-2 mb-3 text-[11px]">
-          <div><span class="text-slate-500 block">Employee Name</span><strong>${PayrollStore.escapeHtml(line.fullName)}</strong> ${line.pilotNumber ? `(#${PayrollStore.escapeHtml(line.pilotNumber)})` : ''}</div>
-          <div><span class="text-slate-500 block">ID / Passport No.</span><strong class="font-mono">${PayrollStore.escapeHtml(line.idNumber || 'Not on file')}</strong></div>
-          <div><span class="text-slate-500 block">Position &amp; Dept</span><strong>${PayrollStore.escapeHtml(line.jobTitle || '-')} (${PayrollStore.escapeHtml(line.dept)})</strong></div>
-          <div><span class="text-slate-500 block">Ordinary Rate</span><strong class="font-mono">${PayrollStore.escapeHtml(rateLabel)}</strong></div>
+          <div><span class="text-slate-500">Employee:</span> <strong>${PayrollStore.escapeHtml(item.emp.fullName)}</strong></div>
+          <div><span class="text-slate-500">Pilot #:</span> <strong class="font-mono">${PayrollStore.escapeHtml(item.emp.pilotNumber || '-')}</strong></div>
+          <div><span class="text-slate-500">ID / Passport:</span> <strong class="font-mono">${PayrollStore.escapeHtml(item.emp.idNumber || '-')}</strong></div>
+          <div><span class="text-slate-500">Department:</span> <strong>${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(item.emp.dept))}</strong></div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <!-- EARNINGS -->
           <div class="border border-slate-200 rounded overflow-hidden">
-            <div class="bg-[#DCE7F2] px-2.5 py-1 font-bold text-slate-800">Earnings &amp; Allowances</div>
+            <div class="bg-[#DCE7F2] px-2.5 py-1 font-bold text-slate-800">EARNINGS</div>
             <table class="w-full text-[11px]">
               <tbody class="divide-y divide-slate-100">
-                <tr><td class="p-1.5">Normal Hours (${line.normalHours.toFixed(2)} h)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.normalPay)}</td></tr>
-                <tr><td class="p-1.5">Sunday Hours 1.5x (${line.sundayHours.toFixed(2)} h)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.sundayPay)}</td></tr>
-                <tr><td class="p-1.5">Overtime 1.5x (${line.overtimeHours.toFixed(2)} h)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.overtimePay)}</td></tr>
-                <tr><td class="p-1.5">Public Holiday 2.0x (${line.publicHolidayHours.toFixed(2)} h)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.phPay)}</td></tr>
-                <tr><td class="p-1.5">Paid Leave (${line.leaveHours.toFixed(2)} h)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.leavePay)}</td></tr>
-                <tr><td class="p-1.5">Bonus / Incentive</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.bonus)}</td></tr>
-                <tr><td class="p-1.5">Staff Meal Allowance</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.mealAllowance)}</td></tr>
-                <tr><td class="p-1.5">Night Shift Taxi Allowance (${line.taxiTrips} trips)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.taxiAllowance)}</td></tr>
+                ${earningsRows.map(er => `<tr><td class="px-2.5 py-1">${PayrollStore.escapeHtml(er[0])}</td><td class="px-2 py-1 text-right font-mono text-slate-500">${PayrollStore.escapeHtml(er[1])}</td><td class="px-2.5 py-1 text-right font-mono font-semibold">${PayrollStore.escapeHtml(er[2])}</td></tr>`).join('')}
               </tbody>
-              <tfoot class="bg-slate-100 font-bold border-t border-slate-300">
-                <tr><td class="p-1.5">Total Gross Earnings</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.totalEarningsWithTaxi)}</td></tr>
+              <tfoot class="bg-slate-50 font-bold border-t border-slate-200">
+                <tr><td colspan="2" class="px-2.5 py-1.5">GROSS REMUNERATION</td><td class="px-2.5 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.gross)}</td></tr>
               </tfoot>
             </table>
           </div>
 
-          <!-- DEDUCTIONS -->
           <div class="border border-slate-200 rounded overflow-hidden flex flex-col justify-between">
             <div>
-              <div class="bg-[#FBEAEA] px-2.5 py-1 font-bold text-[#7F2D2D]">Statutory &amp; Authorized Deductions</div>
+              <div class="bg-[#FBEAEA] px-2.5 py-1 font-bold text-[#7F2D2D]">DEDUCTIONS</div>
               <table class="w-full text-[11px]">
                 <tbody class="divide-y divide-slate-100">
-                  <tr><td class="p-1.5">UIF Employee Contribution (1%)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.uifEmployee)}</td></tr>
-                  <tr><td class="p-1.5">Breakage / Cash Shortage (Signed)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.breakageDed)}</td></tr>
-                  <tr><td class="p-1.5">Uniform Installment</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.uniformDed)}</td></tr>
-                  <tr><td class="p-1.5">Staff Advance / Loan Installment</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.loanDed)}</td></tr>
-                  <tr><td class="p-1.5">Other Authorized Deduction</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.customDed)}</td></tr>
+                  ${deductionRows.map(dr => `<tr><td class="px-2.5 py-1">${PayrollStore.escapeHtml(dr[0])}</td><td class="px-2.5 py-1 text-right font-mono font-semibold text-[#7F2D2D]">${PayrollStore.escapeHtml(dr[1])}</td></tr>`).join('')}
                 </tbody>
               </table>
             </div>
-            <table class="w-full text-[11px] bg-slate-100 font-bold border-t border-slate-300">
-              <tr><td class="p-1.5">Total Deductions</td><td class="p-1.5 text-right font-mono text-[#7F2D2D]">-${PayrollStore.formatZar(line.totalDeductions)}</td></tr>
-            </table>
+            <div class="bg-slate-50 font-bold border-t border-slate-200 px-2.5 py-1.5 flex justify-between text-[11px]">
+              <span>TOTAL DEDUCTIONS</span>
+              <span class="font-mono text-[#7F2D2D]">${PayrollStore.formatZar(item.totalDeductions)}</span>
+            </div>
           </div>
         </div>
 
-        ${shortfallBanner}
-        ${deferredBanner}
-
-        <div class="mt-3 pt-2 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div class="text-slate-600">
-            <div><strong>Bank EFT Details:</strong> ${PayrollStore.escapeHtml(bankText)}</div>
-            <div><strong>Employer Statutory Contribution:</strong> UIF (1%) ${PayrollStore.formatZar(line.uifEmployer)}</div>
-          </div>
-          <div class="px-3 py-1.5 rounded bg-[#E5F3EC] border border-[#BFE0CF] text-[#1E523A] text-sm font-bold font-mono">
-            NET PAY: ${PayrollStore.formatZar(line.netPay)}
-          </div>
+        <div class="mt-3 bg-[#E5F3EC] border border-[#BFE0CF] rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div class="text-[11px] text-[#1E523A] font-semibold">${PayrollStore.escapeHtml(payoutNote)}</div>
+          <div class="text-sm font-bold font-mono text-[#1E523A]">NET PAY: ${PayrollStore.formatZar(item.netPay)}</div>
         </div>
       </div>
     `;
   }
 
-  function buildMonthlyPayslipCardHtml(line, storeMeta) {
-    const bankText = [line.bankName, line.bankAccount, line.branchCode].filter(Boolean).join(' • ') || 'On file';
-    const shortfallBanner = line.unrecoveredShortfall > 0
-      ? `<div style="margin-top:6px;padding:4px 8px;background:#FBEAEA;border:1px solid #ECC6C6;color:#7F2D2D;font-size:11px;font-weight:600;">Notice: Unrecovered deduction shortfall of ${PayrollStore.formatZar(line.unrecoveredShortfall)} carried forward.</div>`
-      : '';
-
-    return `
-      <div class="payslip-card bg-white border border-slate-300 rounded-md p-4 shadow-sm text-xs text-slate-800" style="break-inside: avoid; page-break-inside: avoid;">
-        <div class="flex flex-wrap justify-between items-start border-b border-slate-300 pb-2 mb-3 gap-2">
-          <div>
-            <div class="text-sm font-bold text-slate-900">${PayrollStore.escapeHtml(storeMeta.name)}</div>
-            <div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(storeMeta.location || 'South Africa')} &bull; BCEA Section 32 Monthly Salary Payslip</div>
-          </div>
-          <div class="text-right">
-            <div class="font-bold text-slate-900">Payroll Month: ${PayrollStore.escapeHtml(line.monthStr)}</div>
-            <div class="text-[11px] text-slate-500">Pay Date: ${PayrollStore.escapeHtml(line.payDateLabel)}</div>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 border border-slate-200 rounded p-2 mb-3 text-[11px]">
-          <div><span class="text-slate-500 block">Employee Name</span><strong>${PayrollStore.escapeHtml(line.fullName)}</strong></div>
-          <div><span class="text-slate-500 block">ID / Passport (Age)</span><strong class="font-mono">${PayrollStore.escapeHtml(line.idNumber || 'Not on file')}${line.ageAtPayDate != null ? ` (${line.ageAtPayDate}y)` : ''}</strong></div>
-          <div><span class="text-slate-500 block">Position &amp; Dept</span><strong>${PayrollStore.escapeHtml(line.jobTitle || '-')} (${PayrollStore.escapeHtml(line.dept)})</strong></div>
-          <div><span class="text-slate-500 block">POS Hours Logged</span><strong class="font-mono">${line.posHoursLogged.toFixed(2)} h</strong></div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="border border-slate-200 rounded overflow-hidden flex flex-col justify-between">
-            <div>
-              <div class="bg-[#DCE7F2] px-2.5 py-1 font-bold text-slate-800">Monthly Earnings</div>
-              <table class="w-full text-[11px]">
-                <tbody class="divide-y divide-slate-100">
-                  <tr><td class="p-1.5">Basic Monthly Salary</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.basicSalary)}</td></tr>
-                  <tr><td class="p-1.5">Monthly Staff Meal Allowance</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.mealAllowance)}</td></tr>
-                  <tr><td class="p-1.5">Performance Bonus / Incentive</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.incentive)}</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <table class="w-full text-[11px] bg-slate-100 font-bold border-t border-slate-300">
-              <tr><td class="p-1.5">Gross Remuneration</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.grossSalary)}</td></tr>
-            </table>
-          </div>
-
-          <div class="border border-slate-200 rounded overflow-hidden flex flex-col justify-between">
-            <div>
-              <div class="bg-[#FBEAEA] px-2.5 py-1 font-bold text-[#7F2D2D]">Tax &amp; Deductions (SARS 2026/27)</div>
-              <table class="w-full text-[11px]">
-                <tbody class="divide-y divide-slate-100">
-                  <tr><td class="p-1.5">PAYE Income Tax (Age-Rebate Adjusted)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.paye)}</td></tr>
-                  <tr><td class="p-1.5">UIF Employee Contribution (1%)</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.uifEmployee)}</td></tr>
-                  <tr><td class="p-1.5">Uniform Installment</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.uniformDed)}</td></tr>
-                  <tr><td class="p-1.5">Staff Loan Installment</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.loanDed)}</td></tr>
-                  <tr><td class="p-1.5">Other Authorized Deduction</td><td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(line.customDed)}</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <table class="w-full text-[11px] bg-slate-100 font-bold border-t border-slate-300">
-              <tr><td class="p-1.5">Total Deductions</td><td class="p-1.5 text-right font-mono text-[#7F2D2D]">-${PayrollStore.formatZar(line.totalDeductions)}</td></tr>
-            </table>
-          </div>
-        </div>
-
-        ${shortfallBanner}
-
-        <div class="mt-3 pt-2 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div class="text-slate-600">
-            <div><strong>Bank EFT Details:</strong> ${PayrollStore.escapeHtml(bankText)}</div>
-            <div><strong>Employer Statutory Contributions:</strong> UIF (1%) ${PayrollStore.formatZar(line.uifEmployer)} | SDL (1%) ${PayrollStore.formatZar(line.sdlEmployer)}</div>
-          </div>
-          <div class="px-3 py-1.5 rounded bg-[#E5F3EC] border border-[#BFE0CF] text-[#1E523A] text-sm font-bold font-mono">
-            NET PAY: ${PayrollStore.formatZar(line.netPay)}
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  function openPayslipModal(mode, singleEmployeeId) {
+  function openBatchPayslips(type, singleEmpId) {
     const modal = document.getElementById('payslipPrintModal');
     const area = document.getElementById('payslipPrintArea');
     if (!modal || !area) return;
 
-    const state = PayrollStore.getState();
-    const store = PayrollStore.getActiveStore();
-    const storeMeta = PayrollStore.getActiveStoreMeta();
+    const meta = PayrollStore.getActiveStoreMeta();
+    const run = type === 'MONTHLY' ? computeMonthlyPayroll() : computeWeeklyPayroll();
+    const list = singleEmpId ? run.rows.filter(r => r.emp.id === singleEmpId) : run.rows;
 
-    let cardsHtml = '';
-
-    if (mode === 'MONTHLY') {
-      const moRun = PayrollEngine.calculateMonthlyPayroll(state.activePayrollMonth, { store });
-      const lines = singleEmployeeId
-        ? moRun.lines.filter(l => l.employeeId === singleEmployeeId)
-        : moRun.lines;
-
-      if (lines.length === 0) {
-        PayrollStore.showToast('No monthly salaried payslips to display for this period.', 'warning');
-        return;
-      }
-      cardsHtml = lines.map(l => buildMonthlyPayslipCardHtml(l, storeMeta)).join('');
-    } else {
-      const wkRun = PayrollEngine.calculateWeeklyPayroll(state.activeWeekStart, { store });
-      const lines = singleEmployeeId
-        ? wkRun.lines.filter(l => l.employeeId === singleEmployeeId)
-        : wkRun.lines;
-
-      if (lines.length === 0) {
-        PayrollStore.showToast('No weekly payslips to display for this week.', 'warning');
-        return;
-      }
-      cardsHtml = lines.map(l => buildWeeklyPayslipCardHtml(l, storeMeta)).join('');
+    if (list.length === 0) {
+      PayrollStore.showToast('No payslip records available for the selected period.', 'warning');
+      return;
     }
 
-    area.innerHTML = cardsHtml;
+    area.innerHTML = list.map(item => buildPayslipCardHtml(item, type, meta)).join('');
     modal.classList.remove('hidden');
   }
 
-  function closePayslipModal() {
-    document.getElementById('payslipPrintModal')?.classList.add('hidden');
+  function openSinglePayslip(type, empId) {
+    openBatchPayslips(type, empId);
   }
 
-  /* --------------------------------------------------------------------------
-   * 6. Event Bindings
-   * -------------------------------------------------------------------------- */
-  function initExportsAndPayslips() {
-    document.getElementById('btnExportOpenHRWeekly')?.addEventListener('click', exportOpenHrWeeklyCsv);
-    document.getElementById('btnExportOpenHRMonthly')?.addEventListener('click', exportOpenHrMonthlyCsv);
-    document.getElementById('btnExportUIFBulk')?.addEventListener('click', exportUfilingBulkCsv);
-    document.getElementById('btnExportPnLJournal')?.addEventListener('click', exportPnLJournalExcel);
-    document.getElementById('btnExportFullWorkbook')?.addEventListener('click', exportFullMasterWorkbook);
+  function initExportsPayslips() {
+    document.getElementById('btnExportOpenHRWeekly')?.addEventListener('click', exportOpenHRWeekly);
+    document.getElementById('btnExportOpenHRMonthly')?.addEventListener('click', exportOpenHRMonthly);
+    document.getElementById('btnExportUIFBulk')?.addEventListener('click', exportUIFBulk);
+    document.getElementById('btnExportPnLJournal')?.addEventListener('click', exportPnLJournal);
+    document.getElementById('btnExportFullWorkbook')?.addEventListener('click', exportFullWorkbook);
 
-    document.getElementById('btnExportPrintWeeklySlips')?.addEventListener('click', () => {
-      openPayslipModal('WEEKLY', null);
-    });
-    document.getElementById('btnExportPrintMonthlySlips')?.addEventListener('click', () => {
-      openPayslipModal('MONTHLY', null);
+    document.getElementById('btnExportPrintWeeklySlips')?.addEventListener('click', () => openBatchPayslips('WEEKLY'));
+    document.getElementById('btnExportPrintMonthlySlips')?.addEventListener('click', () => openBatchPayslips('MONTHLY'));
+
+    document.getElementById('btnClosePayslipModal')?.addEventListener('click', () => {
+      document.getElementById('payslipPrintModal')?.classList.add('hidden');
     });
 
-    document.getElementById('btnClosePayslipModal')?.addEventListener('click', closePayslipModal);
-    document.getElementById('payslipPrintModal')?.addEventListener('click', e => {
-      if (e.target && e.target.id === 'payslipPrintModal') {
-        closePayslipModal();
+    window.addEventListener('openPayslip', evt => {
+      const d = (evt && evt.detail) || {};
+      if (d.empId) {
+        openSinglePayslip(d.type || 'WEEKLY', d.empId);
       }
-    });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') closePayslipModal();
     });
   }
 
   const ExportsApi = {
-    exportOpenHrWeeklyCsv,
-    exportOpenHrMonthlyCsv,
-    exportUfilingBulkCsv,
-    exportPnLJournalExcel,
-    exportFullMasterWorkbook,
-    openPayslipModal,
-    closePayslipModal
+    calculateMonthlyPAYE,
+    computeWeeklyPayroll,
+    computeMonthlyPayroll,
+    exportOpenHRWeekly,
+    exportOpenHRMonthly,
+    exportUIFBulk,
+    exportPnLJournal,
+    exportFullWorkbook,
+    openBatchPayslips,
+    openSinglePayslip
   };
 
   global.ExportsPayslips = ExportsApi;
+  global.PayslipExporter = ExportsApi;
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initExportsAndPayslips);
+    document.addEventListener('DOMContentLoaded', initExportsPayslips);
   } else {
-    initExportsAndPayslips();
+    initExportsPayslips();
   }
 })(window);
