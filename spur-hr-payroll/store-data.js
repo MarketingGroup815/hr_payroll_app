@@ -125,6 +125,10 @@
     return formatISODate(d);
   }
 
+  function getSundayOfWeek(isoStr) {
+    return addDaysISO(getMondayOfWeek(isoStr), 6);
+  }
+
   function getWeeksForMonth(monthStr) {
     const [yr, mo] = String(monthStr || todayISO().slice(0, 7)).split('-').map(Number);
     if (!yr || !mo) return [];
@@ -592,6 +596,7 @@
     formatISODate,
     addDaysISO,
     getMondayOfWeek,
+    getSundayOfWeek,
     getWeeksForMonth,
     getLastFridayOfMonth,
     isPublicHoliday,
