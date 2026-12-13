@@ -1,7 +1,7 @@
 /* ============================================================================
  * store-data.js
- * Single Source of Truth: State, Storage Migration, Date Helpers, SARS PAYE,
- * SA ID Age Rebates, Staff Vault UI, Register Dropdowns & Event Bus
+ * Single Source of Truth: State, Storage Migration, Date Helpers, SARS 2026/27
+ * PAYE, SA ID Age Rebates, Staff Vault UI, Store Switcher & Event Bus
  * ============================================================================ */
 
 (function (global) {
@@ -16,11 +16,13 @@
     'payroll_app_state'
   ];
 
-  const STORES = {
+  const DEFAULT_STORES = {
     SAB: { code: 'SAB', name: 'Sabino Canyon Spur', shortName: 'Sabino Canyon Spur', location: 'Malmesbury' },
     TDK: { code: 'TDK', name: 'The Daily Coffee Café Knysna', shortName: 'The Daily Coffee Café', location: 'Knysna' },
     '1702': { code: '1702', name: '1702 Heritage Kitchen', shortName: '1702 Heritage Kitchen', location: 'Durbanville Hills' }
   };
+
+  let editingEmployeeId = null;
 
   /* --------------------------------------------------------------------------
    * 1. Date & Calendar Helpers (SAST-Safe Local Noon Parsing)
@@ -55,7 +57,9 @@
   }
 
   function getMondayOfWeek(dateInput) {
-    const d = dateInput instanceof Date ? new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate(), 12, 0, 0) : parseLocalDate(dateInput || todayISO());
+    const d = dateInput instanceof Date
+      ? new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate(), 12, 0, 0)
+      : parseLocalDate(dateInput || todayISO());
     const day = d.getDay(); // 0=Sun, 1=Mon ... 6=Sat
     const diff = day === 0 ? -6 : 1 - day;
     d.setDate(d.getDate() + diff);
@@ -102,6 +106,18 @@
     return { dateStr, label };
   }
 
+  function getMonthDateBounds(monthStr) {
+    const cleanMonth = (monthStr || todayISO().slice(0, 7)).slice(0, 7);
+    const [yyyy, mm] = cleanMonth.split('-').map(Number);
+    const lastDayObj = new Date(yyyy, mm, 0, 12, 0, 0);
+    return {
+      monthStr: cleanMonth,
+      monthStartISO: `${cleanMonth}-01`,
+      monthEndISO: formatLocalISO(lastDayObj),
+      daysInMonth: lastDayObj.getDate()
+    };
+  }
+
   function getWeeksForMonth(monthStr) {
     const targetMonth = (monthStr || todayISO().slice(0, 7)).slice(0, 7);
     const [yyyy, mm] = targetMonth.split('-').map(Number);
@@ -111,6 +127,20 @@
     for (let i = 0; i < 6; i++) {
       const wkEnd = getSundayOfWeek(cursorMon);
       if (wkEnd.slice(0, 7) === targetMonth) {
+        weeks.push(cursorMon);
+      }
+      cursorMon = addDaysISO(cursorMon, 7);
+    }
+    return weeks;
+  }
+
+  function getOverlappingWeeksForMonth(monthStr) {
+    const { monthStartISO, monthEndISO } = getMonthDateBounds(monthStr);
+    let cursorMon = getMondayOfWeek(monthStartISO);
+    const weeks = [];
+    while (cursorMon <= monthEndISO) {
+      const wkEnd = getSundayOfWeek(cursorMon);
+      if (wkEnd >= monthStartISO && cursorMon <= monthEndISO) {
         weeks.push(cursorMon);
       }
       cursorMon = addDaysISO(cursorMon, 7);
@@ -133,13 +163,19 @@
       return { dob: null, age: null, valid: false };
     }
     const refDate = parseLocalDate(referenceDateStr || todayISO());
-    const refYearTwoDigit = refDate.getFullYear() % 100;
-    const fullYear = yy <= refYearTwoDigit ? 2000 + yy : 1900 + yy;
+    const refYear = refDate.getFullYear();
+
+    // Prevent 1920-1926 births from resolving as infants (under 15 years old)
+    let fullYear = 2000 + yy;
+    if (fullYear > refYear || (refYear - fullYear) < 15) {
+      fullYear = 1900 + yy;
+    }
+
     const dobDate = new Date(fullYear, mm - 1, dd, 12, 0, 0);
     if (dobDate.getMonth() !== mm - 1 || dobDate.getDate() !== dd) {
       return { dob: null, age: null, valid: false };
     }
-    let age = refDate.getFullYear() - fullYear;
+    let age = refYear - fullYear;
     const mDiff = refDate.getMonth() - (mm - 1);
     if (mDiff < 0 || (mDiff === 0 && refDate.getDate() < dd)) {
       age--;
@@ -224,19 +260,22 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 3. Employee Normalization & Department Routing
+   * 3. Employee & Shift Entry Normalization
    * -------------------------------------------------------------------------- */
   function normalizePayType(raw) {
     const v = String(raw || '').toUpperCase().trim();
     if (v === 'HOURLY' || v === 'WEEKLY_HOURLY') return 'WEEKLY_HOURLY';
     if (v === 'FIXED' || v === 'WEEKLY_FIXED') return 'WEEKLY_FIXED';
-    if (v === 'SALARY' || v === 'MONTHLY' || v === 'MONTHLY_SALARIED') return 'MONTHLY_SALARIED';
+    if (v === 'SALARY' || v === 'MONTHLY' || v === 'MONTHLY_SALARY' || v === 'MONTHLY_SALARIED') {
+      return 'MONTHLY_SALARIED';
+    }
     return 'WEEKLY_HOURLY';
   }
 
   function normalizeDept(rawDept, rawRole) {
     const d = String(rawDept || '').toUpperCase().trim();
     const r = String(rawRole || '').toLowerCase();
+    if (d === 'UNASSIGNED') return 'UNASSIGNED';
     if (d === 'CHILD_MINDER' || /child\s*minder/i.test(r)) return 'CHILD_MINDER';
     if (d === 'MGMT' || d === 'MANAGER' || d === 'MANAGER_SPLIT') return 'MANAGER_SPLIT';
     if (d === 'MANAGER_BOH') return 'MANAGER_BOH';
@@ -246,7 +285,7 @@
   }
 
   function getPnlDeptGroup(emp) {
-    const dept = normalizeDept(emp && emp.dept, emp && emp.role);
+    const dept = normalizeDept(emp && emp.dept, emp && (emp.jobTitle || emp.role));
     if (dept === 'BOH' || dept === 'CHILD_MINDER' || dept === 'MANAGER_BOH') return 'BOH';
     if (dept === 'MANAGER_SPLIT') return 'SPLIT';
     return 'FOH';
@@ -255,7 +294,11 @@
   function normalizeEmployee(emp) {
     const statusRaw = String(emp.status || 'ACTIVE').toUpperCase().trim();
     const status = (statusRaw === 'INACTIVE' || statusRaw === 'RESIGNED' || statusRaw === 'TERMINATED') ? 'RESIGNED' : 'ACTIVE';
-    const dept = normalizeDept(emp.dept, emp.role);
+    const title = String(emp.jobTitle || emp.role || '').trim();
+    const dept = normalizeDept(emp.dept, title);
+    const monthlyMeal = Number(emp.monthlyMealAllowance != null ? emp.monthlyMealAllowance : (emp.monthlyMeal || 0)) || 0;
+    const dailyMeal = Number(emp.dailyMealAllowance != null ? emp.dailyMealAllowance : (emp.mealAllowance || 0)) || 0;
+
     return {
       id: emp.id || generateId('emp'),
       pilotNumber: String(emp.pilotNumber != null ? emp.pilotNumber : (emp.pilotNo != null ? emp.pilotNo : '')).trim(),
@@ -263,11 +306,13 @@
       idNumber: String(emp.idNumber || emp.saId || '').trim(),
       taxNumber: String(emp.taxNumber || '').trim(),
       dept: dept,
-      role: String(emp.role || emp.jobTitle || '').trim(),
+      jobTitle: title,
+      role: title,
       payType: normalizePayType(emp.payType),
       rate: Number(emp.rate || emp.hourlyRate || emp.salary || 0) || 0,
-      dailyMealAllowance: Number(emp.dailyMealAllowance || emp.mealAllowance || 0) || 0,
-      taxiEligible: Boolean(emp.taxiEligible),
+      monthlyMealAllowance: monthlyMeal,
+      dailyMealAllowance: dailyMeal,
+      taxiEligible: emp.taxiEligible === undefined ? true : Boolean(emp.taxiEligible),
       uifExempt: Boolean(emp.uifExempt),
       uifNonContribReason: String(emp.uifNonContribReason || '').trim(),
       permitExpiry: String(emp.permitExpiry || '').trim(),
@@ -277,6 +322,44 @@
       bankName: String(emp.bankName || '').trim(),
       bankAccount: String(emp.bankAccount || '').trim(),
       branchCode: String(emp.branchCode || '').trim()
+    };
+  }
+
+  function normalizeShiftEntry(entry, employees) {
+    const e = entry || {};
+    const empId = String(e.empId || e.employeeId || '').trim();
+    const emp = Array.isArray(employees) ? employees.find(item => item.id === empId) : null;
+    const nsoFlag = Boolean(e.nsoFlag);
+    const finalMins = nsoFlag ? 0 : Math.max(0, Math.round(Number(e.finalMins != null ? e.finalMins : (Number(e.hours || e.decimalHours || 0) * 60)) || 0));
+    const decHours = nsoFlag ? 0 : Math.round((finalMins / 60) * 100) / 100;
+    const taxiEligible = emp ? Boolean(emp.taxiEligible) : (e.taxiEligible !== false);
+    const hasTaxi = !nsoFlag && finalMins > 0 && taxiEligible && Boolean(e.taxi || Number(e.taxiTrip) > 0 || Number(e.taxiAmount) > 0);
+
+    return {
+      id: e.id || generateId('shf'),
+      date: String(e.date || '').slice(0, 10),
+      empId: empId,
+      employeeId: empId,
+      pilotNumber: String((emp && emp.pilotNumber) || e.pilotNumber || '').trim(),
+      employeeName: String((emp && emp.fullName) || e.employeeName || '').trim(),
+      dept: String((emp && emp.dept) || e.dept || 'UNASSIGNED').trim(),
+      timeIn: String(e.timeIn || '-'),
+      timeOut: String(e.timeOut || (nsoFlag ? 'NSO' : '-')),
+      rawMins: nsoFlag ? 0 : Math.max(0, Math.round(Number(e.rawMins != null ? e.rawMins : finalMins) || 0)),
+      breakMins: nsoFlag ? 0 : Math.max(0, Math.round(Number(e.breakMins) || 0)),
+      breakShortfallMins: nsoFlag ? 0 : Math.max(0, Math.round(Number(e.breakShortfallMins) || 0)),
+      finalMins: finalMins,
+      hours: decHours,
+      decimalHours: decHours,
+      nsoFlag: nsoFlag,
+      nsoReason: String(e.nsoReason || (nsoFlag ? 'NSO Void' : '')),
+      bceaAlert: !nsoFlag && finalMins > 660,
+      taxiEligible: taxiEligible,
+      taxi: hasTaxi,
+      taxiTrip: hasTaxi ? 1 : 0,
+      taxiAmount: hasTaxi ? 10 : 0,
+      manualOverride: Boolean(e.manualOverride),
+      locked: Boolean(e.locked)
     };
   }
 
@@ -305,22 +388,30 @@
       clean.employees = rawStore.employees.map(normalizeEmployee);
     }
 
-    // Migrate dailyLogs OR legacy dailyShifts + lockedDates
-    if (rawStore.dailyLogs && typeof rawStore.dailyLogs === 'object') {
-      clean.dailyLogs = rawStore.dailyLogs;
-    } else if (rawStore.dailyShifts && typeof rawStore.dailyShifts === 'object') {
-      const lockedSet = new Set(Array.isArray(rawStore.lockedDates) ? rawStore.lockedDates : Object.keys(rawStore.lockedDates || {}).filter(k => rawStore.lockedDates[k]));
-      Object.keys(rawStore.dailyShifts).forEach(dateStr => {
-        const val = rawStore.dailyShifts[dateStr];
-        const entries = Array.isArray(val) ? val : (Array.isArray(val && val.entries) ? val.entries : []);
-        clean.dailyLogs[dateStr] = {
-          dateStr: dateStr,
-          locked: lockedSet.has(dateStr) || Boolean(val && val.locked),
-          lockedAt: (val && val.lockedAt) || null,
-          entries: entries
-        };
-      });
-    }
+    const lockedSet = new Set([
+      ...(Array.isArray(rawStore.lockedDates) ? rawStore.lockedDates : Object.keys(rawStore.lockedDates || {}).filter(k => rawStore.lockedDates[k])),
+      ...(Array.isArray(rawStore.lockedDays) ? rawStore.lockedDays : Object.keys(rawStore.lockedDays || {}).filter(k => rawStore.lockedDays[k]))
+    ]);
+
+    const sourceLogs = (rawStore.dailyLogs && typeof rawStore.dailyLogs === 'object')
+      ? rawStore.dailyLogs
+      : ((rawStore.dailyShifts && typeof rawStore.dailyShifts === 'object') ? rawStore.dailyShifts : {});
+
+    Object.keys(sourceLogs).forEach(dateStr => {
+      const val = sourceLogs[dateStr];
+      if (!val) return;
+      const rawEntries = Array.isArray(val) ? val : (Array.isArray(val.entries) ? val.entries : []);
+      const isLocked = Array.isArray(val)
+        ? (lockedSet.has(dateStr) || rawEntries.some(e => e && e.locked))
+        : (Boolean(val.locked) || lockedSet.has(dateStr));
+
+      clean.dailyLogs[dateStr] = {
+        dateStr: dateStr,
+        locked: isLocked,
+        lockedAt: (!Array.isArray(val) && val.lockedAt) ? val.lockedAt : (isLocked ? new Date().toISOString() : null),
+        entries: rawEntries.map(e => normalizeShiftEntry(Object.assign({ date: dateStr, locked: isLocked }, e), clean.employees))
+      };
+    });
 
     clean.weeklyAdjustments = Object.assign({}, rawStore.weeklyOverrides || {}, rawStore.weeklyAdjustments || {});
     clean.monthlyAdjustments = Object.assign({}, rawStore.monthlyOverrides || {}, rawStore.monthlyAdjustments || {});
@@ -354,19 +445,43 @@
     const today = todayISO();
     const defaultMon = getMondayOfWeek(today);
 
-    const state = {
-      activeStore: (parsed && parsed.activeStore && STORES[parsed.activeStore]) ? parsed.activeStore : 'SAB',
+    const storeRegistry = Object.assign({}, DEFAULT_STORES, (parsed && parsed.storeRegistry) || {});
+    const stores = {};
+
+    // Rescue legacy 'sabino_spur' store key if present
+    if (parsed && parsed.stores && parsed.stores.sabino_spur && !parsed.stores.SAB) {
+      parsed.stores.SAB = parsed.stores.sabino_spur;
+    }
+
+    Object.keys(storeRegistry).forEach(code => {
+      stores[code] = migrateStoreObject(parsed && parsed.stores && parsed.stores[code], code);
+    });
+
+    if (parsed && parsed.stores) {
+      Object.keys(parsed.stores).forEach(code => {
+        if (code === 'sabino_spur') return;
+        if (!storeRegistry[code]) {
+          storeRegistry[code] = { code, name: code, shortName: code, location: 'South Africa' };
+        }
+        if (!stores[code]) {
+          stores[code] = migrateStoreObject(parsed.stores[code], code);
+        }
+      });
+    }
+
+    let activeStore = (parsed && parsed.activeStore) || 'SAB';
+    if (activeStore === 'sabino_spur') activeStore = 'SAB';
+    if (!storeRegistry[activeStore]) activeStore = 'SAB';
+
+    return {
+      activeStore,
       activeWeekStart: getMondayOfWeek((parsed && parsed.activeWeekStart) || defaultMon),
       activeImportDate: (parsed && parsed.activeImportDate) || today,
       activePayrollMonth: (parsed && parsed.activePayrollMonth) || today.slice(0, 7),
-      stores: {
-        SAB: migrateStoreObject(parsed && parsed.stores && parsed.stores.SAB, 'SAB'),
-        TDK: migrateStoreObject(parsed && parsed.stores && parsed.stores.TDK, 'TDK'),
-        '1702': migrateStoreObject(parsed && parsed.stores && parsed.stores['1702'], '1702')
-      }
+      includeSdl: Boolean(parsed && parsed.includeSdl),
+      storeRegistry,
+      stores
     };
-
-    return state;
   }
 
   let AppState = loadState();
@@ -388,6 +503,10 @@
       AppState.stores[AppState.activeStore] = createEmptyStore(AppState.activeStore);
     }
     return AppState.stores[AppState.activeStore];
+  }
+
+  function getActiveStoreMeta() {
+    return AppState.storeRegistry[AppState.activeStore] || DEFAULT_STORES.SAB;
   }
 
   /* --------------------------------------------------------------------------
@@ -421,14 +540,51 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.classList.add('hidden');
-    }, 3600);
+    }, 3800);
   }
 
   /* --------------------------------------------------------------------------
-   * 6. Header Strip, Permit Alerts & Register Employee Dropdown Sync
+   * 6. Header Strip, Store Switcher & Compliance Alerts
    * -------------------------------------------------------------------------- */
+  function syncStoreDropdownOptions() {
+    const sel = document.getElementById('activeStoreSelect');
+    if (!sel) return;
+    const codes = Object.keys(AppState.storeRegistry);
+    sel.innerHTML = codes.map(code => {
+      const meta = AppState.storeRegistry[code];
+      return `<option value="${escapeHtml(code)}">${escapeHtml(meta.name)}</option>`;
+    }).join('');
+    sel.value = AppState.activeStore;
+  }
+
+  function handleAddNewStore() {
+    const name = prompt('Enter New Restaurant / Store Name (e.g. Spur Durbanville):');
+    if (!name || !name.trim()) return;
+    const rawCode = prompt('Enter Short Branch Code (2–8 letters/numbers, e.g. SPUR_DBV):');
+    if (!rawCode || !rawCode.trim()) return;
+    const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 10);
+    if (!code) {
+      showToast('Invalid branch code.', 'error');
+      return;
+    }
+    const location = prompt('Enter Town / City (e.g. Cape Town):', 'South Africa') || 'South Africa';
+
+    AppState.storeRegistry[code] = {
+      code,
+      name: name.trim(),
+      shortName: name.trim(),
+      location: location.trim()
+    };
+    if (!AppState.stores[code]) {
+      AppState.stores[code] = createEmptyStore(code);
+    }
+    AppState.activeStore = code;
+    saveState();
+    showToast(`Added and switched to ${name.trim()}.`, 'success');
+  }
+
   function renderWeekLockChips() {
-    const container = document.getElementById('lockedDaysChips');
+    const container = document.getElementById('lockedDaysStrip');
     if (!container) return;
     const store = getActiveStore();
     const weekDays = getWeekDates(AppState.activeWeekStart);
@@ -437,18 +593,18 @@
       const isLocked = Boolean(log && log.locked);
       const count = (log && Array.isArray(log.entries)) ? log.entries.length : 0;
       const badgeClass = isLocked
-        ? 'bg-emerald-600 text-white border-emerald-500'
+        ? 'bg-[#3D7A5E] text-white border-[#31634C]'
         : count > 0
-          ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-          : 'bg-slate-700/70 text-slate-300 border-slate-600';
-      const icon = isLocked ? '🔒' : (count > 0 ? '📝' : '○');
-      return `<button type="button" data-chip-date="${wd.dateStr}" class="px-2 py-0.5 rounded border text-xs font-medium transition hover:opacity-90 ${badgeClass}" title="Click to open ${wd.dateStr} in Import tab">${icon} ${wd.dayShort} ${wd.shortDate}</button>`;
+          ? 'bg-[#FBF3E4] text-[#73511B] border-[#EAD6B3]'
+          : 'bg-white text-slate-600 border-[#C5D4E2]';
+      const statusTag = isLocked ? 'LOCKED' : (count > 0 ? `${count}d` : 'OPEN');
+      return `<button type="button" data-chip-date="${wd.dateStr}" class="px-2 py-0.5 rounded border text-[11px] font-semibold transition hover:opacity-90 ${badgeClass}" title="Click to view ${wd.dateStr} in Daily POS Import">${wd.dayShort} ${wd.shortDate} (${statusTag})</button>`;
     }).join('');
 
     container.querySelectorAll('[data-chip-date]').forEach(btn => {
       btn.addEventListener('click', () => {
         const targetDate = btn.getAttribute('data-chip-date');
-        switchTab('tab-import');
+        switchTab('panel-import');
         const dateInput = document.getElementById('importShiftDate');
         if (dateInput) dateInput.value = targetDate;
         emitImportDateSelected(targetDate);
@@ -456,60 +612,57 @@
     });
   }
 
-  function renderPermitComplianceBanner() {
-    const banner = document.getElementById('permitWarningBanner');
+  function renderComplianceBanner() {
+    const banner = document.getElementById('complianceBanner');
     if (!banner) return;
     const store = getActiveStore();
     const today = parseLocalDate(todayISO());
-    const warnings = [];
+    const permitWarnings = [];
+    let incompleteProfiles = 0;
 
     store.employees.forEach(emp => {
-      if (emp.status !== 'ACTIVE' || !emp.permitExpiry) return;
+      if (emp.status !== 'ACTIVE') return;
+      if (!emp.idNumber || !(Number(emp.rate) > 0) || emp.dept === 'UNASSIGNED') {
+        incompleteProfiles++;
+      }
+      if (!emp.permitExpiry) return;
       const exp = parseLocalDate(emp.permitExpiry);
       const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
       if (diffDays < 0) {
-        warnings.push(`${emp.fullName} (EXPIRED ${emp.permitExpiry})`);
+        permitWarnings.push(`${emp.fullName} (EXPIRED ${emp.permitExpiry})`);
       } else if (diffDays <= 30) {
-        warnings.push(`${emp.fullName} (expires in ${diffDays}d on ${emp.permitExpiry})`);
+        permitWarnings.push(`${emp.fullName} (expires in ${diffDays}d on ${emp.permitExpiry})`);
       }
     });
 
-    if (warnings.length === 0) {
+    const alerts = [];
+    if (permitWarnings.length > 0) {
+      alerts.push(`<div class="bg-[#FBEAEA] border border-[#ECC6C6] text-[#7F2D2D] rounded-md px-3 py-2 text-xs"><strong>Work Permit / Visa Alert:</strong> ${escapeHtml(permitWarnings.join(' • '))}</div>`);
+    }
+    if (incompleteProfiles > 0) {
+      alerts.push(`<div class="bg-[#FBF3E4] border border-[#EAD6B3] text-[#73511B] rounded-md px-3 py-2 text-xs"><strong>Staff Vault Action Needed:</strong> ${incompleteProfiles} active employee profile(s) are missing an SA ID/Passport, Department, or Hourly/Monthly Rate in <strong>Tab 3 (Staff &amp; Rates Vault)</strong>.</div>`);
+    }
+
+    if (alerts.length === 0) {
       banner.classList.add('hidden');
-      banner.textContent = '';
+      banner.innerHTML = '';
     } else {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<div class="max-w-7xl mx-auto font-semibold">⚠️ Work Permit / Visa Compliance Alert: <span class="font-normal">${escapeHtml(warnings.join(' • '))}</span></div>`;
+      banner.innerHTML = `<div class="space-y-1.5">${alerts.join('')}</div>`;
     }
   }
 
-  function populateRegisterEmployeeDropdowns() {
-    const store = getActiveStore();
-    const activeEmps = [...store.employees]
-      .filter(e => e.status === 'ACTIVE')
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
-
-    const optionsHtml = ['<option value="">-- Select Employee --</option>']
-      .concat(activeEmps.map(e => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.fullName)} (${escapeHtml(e.dept)})</option>`))
-      .join('');
-
-    ['breakageEmpSelect', 'uniformEmpSelect', 'loanEmpSelect', 'leaveEmpSelect'].forEach(selectId => {
-      const el = document.getElementById(selectId);
-      if (el) {
-        const prev = el.value;
-        el.innerHTML = optionsHtml;
-        if (prev && activeEmps.some(e => e.id === prev)) {
-          el.value = prev;
-        }
-      }
-    });
+  /* --------------------------------------------------------------------------
+   * 7. Staff & Rates Vault Controller (Single Source for Tab 3)
+   * -------------------------------------------------------------------------- */
+  function formatPayTypeLabel(payType) {
+    if (payType === 'MONTHLY_SALARIED' || payType === 'MONTHLY_SALARY') return 'Monthly Salary';
+    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
+    return 'Weekly Hourly';
   }
 
-  /* --------------------------------------------------------------------------
-   * 7. Staff & Rates Vault Rendering & Modal Handlers
-   * -------------------------------------------------------------------------- */
   function renderStaffTable() {
-    const tbody = document.getElementById('employeeTableBody');
+    const tbody = document.getElementById('staffTableBody');
     if (!tbody) return;
     const store = getActiveStore();
     const query = (document.getElementById('staffSearchInput')?.value || '').toLowerCase().trim();
@@ -524,7 +677,7 @@
           emp.pilotNumber.toLowerCase().includes(query) ||
           emp.idNumber.toLowerCase().includes(query) ||
           emp.dept.toLowerCase().includes(query) ||
-          emp.role.toLowerCase().includes(query)
+          (emp.jobTitle || '').toLowerCase().includes(query)
         );
       })
       .sort((a, b) => {
@@ -535,226 +688,195 @@
       });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="9" class="px-4 py-8 text-center text-slate-400">No employees match the current filter. Click <strong>+ Add Employee</strong> or <strong>Bulk Paste Staff</strong>.</td></tr>`;
+      tbody.innerHTML = '<tr><td colspan="11" class="p-6 text-center text-slate-400">No employees match the current filter. Add staff above or upload a Pilot POS timesheet in Tab 1 to auto-import names.</td></tr>';
       return;
     }
 
     tbody.innerHTML = filtered.map(emp => {
       const idInfo = extractDobAndAgeFromSaId(emp.idNumber, todayISO());
-      const ageBadge = idInfo.valid ? `<span class="ml-1 text-[11px] text-slate-500">(${idInfo.age}y)</span>` : '';
-      const payLabel = emp.payType === 'MONTHLY_SALARIED'
-        ? 'Monthly Salary'
-        : emp.payType === 'WEEKLY_FIXED'
-          ? 'Weekly Fixed'
-          : 'Weekly Hourly';
+      const ageBadge = idInfo.valid ? ` <span class="text-[10px] text-slate-500">(${idInfo.age}y)</span>` : '';
       const rateSuffix = emp.payType === 'MONTHLY_SALARIED' ? '/mo' : (emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/hr');
+
+      const idCell = !emp.idNumber
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">Missing ID</span>'
+        : `<span class="font-mono text-slate-700">${escapeHtml(emp.idNumber)}${ageBadge}</span>`;
+
+      const deptCell = (!emp.dept || emp.dept === 'UNASSIGNED')
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBF3E4] text-[#73511B] text-[10px] font-semibold">UNASSIGNED</span>'
+        : `<span class="font-semibold text-slate-800">${escapeHtml(emp.dept)}</span>`;
+
+      const rateCell = !(Number(emp.rate) > 0)
+        ? '<span class="px-1.5 py-0.5 rounded bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">R 0.00 (Set Rate)</span>'
+        : `<span class="font-mono font-semibold text-slate-900">${formatZar(emp.rate)}<span class="text-[10px] font-normal text-slate-500">${rateSuffix}</span></span>`;
+
       const statusBadge = emp.status === 'ACTIVE'
-        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">ACTIVE</span>'
-        : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">RESIGNED${emp.endDate ? ' (' + escapeHtml(emp.endDate) + ')' : ''}</span>`;
+        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#E5F3EC] text-[#1E523A]">ACTIVE</span>'
+        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FBEAEA] text-[#7F2D2D]">RESIGNED${emp.endDate ? ' (' + escapeHtml(emp.endDate) + ')' : ''}</span>`;
 
       return `
-        <tr class="hover:bg-slate-50">
-          <td class="px-3 py-2 font-mono text-xs text-slate-600">${escapeHtml(emp.pilotNumber || '-')}</td>
-          <td class="px-3 py-2 font-semibold text-slate-900">${escapeHtml(emp.fullName)}</td>
-          <td class="px-3 py-2 font-mono text-xs text-slate-700">${escapeHtml(emp.idNumber)}${ageBadge}</td>
-          <td class="px-3 py-2 text-xs">
-            <span class="font-semibold text-slate-800">${escapeHtml(emp.dept)}</span>
-            ${emp.role ? `<span class="text-slate-500"> &bull; ${escapeHtml(emp.role)}</span>` : ''}
-          </td>
-          <td class="px-3 py-2 text-xs text-slate-700">${payLabel}</td>
-          <td class="px-3 py-2 text-right font-semibold text-slate-900">${formatZar(emp.rate)}<span class="text-xs font-normal text-slate-500">${rateSuffix}</span></td>
-          <td class="px-3 py-2 text-center text-xs">
-            ${emp.taxiEligible ? '<span class="px-1.5 py-0.5 bg-indigo-50 text-indigo-700 rounded font-medium">Taxi</span>' : ''}
-            ${emp.uifExempt ? '<span class="px-1.5 py-0.5 bg-amber-50 text-amber-700 rounded font-medium">UIF Exempt</span>' : '<span class="text-slate-400">UIF</span>'}
-          </td>
-          <td class="px-3 py-2 text-center">${statusBadge}</td>
-          <td class="px-3 py-2 text-center whitespace-nowrap space-x-1">
-            <button type="button" data-edit-emp="${escapeHtml(emp.id)}" class="px-2 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Edit</button>
-            <button type="button" data-del-emp="${escapeHtml(emp.id)}" class="px-2 py-1 text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 rounded">Del</button>
+        <tr class="hover:bg-[#EDF3F8]">
+          <td class="p-2 font-mono text-slate-600">${escapeHtml(emp.pilotNumber || '-')}</td>
+          <td class="p-2 font-semibold text-slate-900">${escapeHtml(emp.fullName)}</td>
+          <td class="p-2">${idCell}</td>
+          <td class="p-2 text-slate-600">${escapeHtml(emp.jobTitle || '-')}</td>
+          <td class="p-2">${deptCell}</td>
+          <td class="p-2 text-slate-600">${escapeHtml(formatPayTypeLabel(emp.payType))}</td>
+          <td class="p-2 text-right">${rateCell}</td>
+          <td class="p-2 text-right font-mono text-slate-600">${formatZar(emp.monthlyMealAllowance || emp.dailyMealAllowance || 0)}</td>
+          <td class="p-2 text-center">${emp.taxiEligible ? '<span class="px-1.5 py-0.5 rounded bg-[#E6F0F8] text-[#234869] text-[10px] font-semibold">Yes</span>' : '<span class="text-slate-400">No</span>'}</td>
+          <td class="p-2 text-center">${statusBadge}</td>
+          <td class="p-2 text-right whitespace-nowrap space-x-1">
+            <button type="button" data-edit-emp="${escapeHtml(emp.id)}" class="px-2 py-0.5 rounded bg-[#DCE7F2] hover:bg-[#C8D9EA] text-[#1E3B56] font-semibold">Edit</button>
+            <button type="button" data-del-emp="${escapeHtml(emp.id)}" class="px-2 py-0.5 rounded bg-[#FBEAEA] hover:bg-[#F5D6D6] text-[#7F2D2D] font-semibold">Del</button>
           </td>
         </tr>
       `;
     }).join('');
 
     tbody.querySelectorAll('[data-edit-emp]').forEach(btn => {
-      btn.addEventListener('click', () => openEmployeeModal(btn.getAttribute('data-edit-emp')));
+      btn.addEventListener('click', () => loadEmployeeIntoStaffForm(btn.getAttribute('data-edit-emp')));
     });
+
     tbody.querySelectorAll('[data-del-emp]').forEach(btn => {
       btn.addEventListener('click', () => deleteEmployee(btn.getAttribute('data-del-emp')));
     });
   }
 
-  function openEmployeeModal(empId) {
-    const modal = document.getElementById('employeeModal');
-    const form = document.getElementById('employeeForm');
-    if (!modal || !form) return;
-    form.reset();
-
+  function loadEmployeeIntoStaffForm(empId) {
     const store = getActiveStore();
-    const emp = empId ? store.employees.find(e => e.id === empId) : null;
-    document.getElementById('empModalTitle').textContent = emp ? `Edit Employee: ${emp.fullName}` : 'Add New Employee';
+    const emp = store.employees.find(e => e.id === empId);
+    if (!emp) return;
 
-    document.getElementById('empInternalId').value = emp ? emp.id : '';
-    document.getElementById('empPilotNumber').value = emp ? emp.pilotNumber : '';
-    document.getElementById('empFullName').value = emp ? emp.fullName : '';
-    document.getElementById('empIdNumber').value = emp ? emp.idNumber : '';
-    document.getElementById('empTaxNumber').value = emp ? emp.taxNumber : '';
-    document.getElementById('empStatus').value = emp ? emp.status : 'ACTIVE';
-    document.getElementById('empDept').value = emp ? emp.dept : 'FOH';
-    document.getElementById('empRole').value = emp ? emp.role : '';
-    document.getElementById('empPayType').value = emp ? emp.payType : 'WEEKLY_HOURLY';
-    document.getElementById('empRate').value = emp ? emp.rate : '';
-    document.getElementById('empMealAllowance').value = emp ? emp.dailyMealAllowance : 0;
-    document.getElementById('empPermitExpiry').value = emp ? emp.permitExpiry : '';
-    document.getElementById('empStartDate').value = emp ? emp.startDate : '';
-    document.getElementById('empEndDate').value = emp ? emp.endDate : '';
-    document.getElementById('empUifReason').value = emp ? emp.uifNonContribReason : '';
-    document.getElementById('empBankName').value = emp ? emp.bankName : '';
-    document.getElementById('empBankAccount').value = emp ? emp.bankAccount : '';
-    document.getElementById('empBranchCode').value = emp ? emp.branchCode : '';
-    document.getElementById('empTaxiEligible').checked = emp ? emp.taxiEligible : false;
-    document.getElementById('empUifExempt').checked = emp ? emp.uifExempt : false;
+    editingEmployeeId = emp.id;
+    document.getElementById('empEditId').value = emp.id;
+    document.getElementById('empPilotNum').value = emp.pilotNumber || '';
+    document.getElementById('empFullName').value = emp.fullName || '';
+    document.getElementById('empIdNumber').value = emp.idNumber || '';
+    document.getElementById('empJobTitle').value = emp.jobTitle || '';
+    document.getElementById('empDept').value = (emp.dept && emp.dept !== 'UNASSIGNED') ? emp.dept : 'FOH';
+    document.getElementById('empPayType').value = normalizePayType(emp.payType);
+    document.getElementById('empRate').value = emp.rate || '';
+    document.getElementById('empMonthlyMeal').value = emp.monthlyMealAllowance || 0;
+    document.getElementById('empStartDate').value = emp.startDate || '';
+    document.getElementById('empEndDate').value = emp.endDate || '';
+    document.getElementById('empStatus').value = emp.status || 'ACTIVE';
+    document.getElementById('empPermitExpiry').value = emp.permitExpiry || '';
+    document.getElementById('empBankName').value = emp.bankName || '';
+    document.getElementById('empBankAccount').value = emp.bankAccount || '';
+    document.getElementById('empBranchCode').value = emp.branchCode || '';
+    document.getElementById('empUifReason').value = emp.uifNonContribReason || '';
+    document.getElementById('empTaxiEligible').checked = Boolean(emp.taxiEligible);
+    document.getElementById('empUifExempt').checked = Boolean(emp.uifExempt);
 
-    modal.classList.remove('hidden');
+    const saveBtn = document.getElementById('btnSaveEmployee');
+    if (saveBtn) saveBtn.textContent = `Update ${emp.fullName}`;
+
+    document.getElementById('panel-staff')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(`Editing ${emp.fullName} — update fields above and click Update.`, 'info');
   }
 
-  function closeEmployeeModal() {
-    document.getElementById('employeeModal')?.classList.add('hidden');
+  function resetStaffForm() {
+    editingEmployeeId = null;
+    const form = document.getElementById('staffForm');
+    if (form) form.reset();
+    const editIdEl = document.getElementById('empEditId');
+    if (editIdEl) editIdEl.value = '';
+    const taxiCb = document.getElementById('empTaxiEligible');
+    if (taxiCb) taxiCb.checked = true;
+    const saveBtn = document.getElementById('btnSaveEmployee');
+    if (saveBtn) saveBtn.textContent = 'Save Employee';
   }
 
-  function handleSaveEmployeeForm(e) {
+  function handleSaveStaffForm(e) {
     e.preventDefault();
     const store = getActiveStore();
-    const existingId = document.getElementById('empInternalId').value.trim();
+    const existingId = (document.getElementById('empEditId')?.value || editingEmployeeId || '').trim();
 
     const payload = normalizeEmployee({
       id: existingId || generateId('emp'),
-      pilotNumber: document.getElementById('empPilotNumber').value,
-      fullName: document.getElementById('empFullName').value,
-      idNumber: document.getElementById('empIdNumber').value,
-      taxNumber: document.getElementById('empTaxNumber').value,
-      status: document.getElementById('empStatus').value,
-      dept: document.getElementById('empDept').value,
-      role: document.getElementById('empRole').value,
-      payType: document.getElementById('empPayType').value,
-      rate: parseFloat(document.getElementById('empRate').value) || 0,
-      dailyMealAllowance: parseFloat(document.getElementById('empMealAllowance').value) || 0,
-      permitExpiry: document.getElementById('empPermitExpiry').value,
-      startDate: document.getElementById('empStartDate').value,
-      endDate: document.getElementById('empEndDate').value,
-      uifNonContribReason: document.getElementById('empUifReason').value,
-      bankName: document.getElementById('empBankName').value,
-      bankAccount: document.getElementById('empBankAccount').value,
-      branchCode: document.getElementById('empBranchCode').value,
-      taxiEligible: document.getElementById('empTaxiEligible').checked,
-      uifExempt: document.getElementById('empUifExempt').checked
+      pilotNumber: document.getElementById('empPilotNum')?.value,
+      fullName: document.getElementById('empFullName')?.value,
+      idNumber: document.getElementById('empIdNumber')?.value,
+      jobTitle: document.getElementById('empJobTitle')?.value,
+      dept: document.getElementById('empDept')?.value,
+      payType: document.getElementById('empPayType')?.value,
+      rate: parseFloat(document.getElementById('empRate')?.value) || 0,
+      monthlyMealAllowance: parseFloat(document.getElementById('empMonthlyMeal')?.value) || 0,
+      startDate: document.getElementById('empStartDate')?.value,
+      endDate: document.getElementById('empEndDate')?.value,
+      status: document.getElementById('empStatus')?.value,
+      permitExpiry: document.getElementById('empPermitExpiry')?.value,
+      bankName: document.getElementById('empBankName')?.value,
+      bankAccount: document.getElementById('empBankAccount')?.value,
+      branchCode: document.getElementById('empBranchCode')?.value,
+      uifNonContribReason: document.getElementById('empUifReason')?.value,
+      taxiEligible: Boolean(document.getElementById('empTaxiEligible')?.checked),
+      uifExempt: Boolean(document.getElementById('empUifExempt')?.checked)
     });
 
     if (!payload.fullName) {
-      showToast('Full legal name is required.', 'error');
+      showToast('Full Name is required.', 'error');
       return;
     }
 
     const idx = store.employees.findIndex(item => item.id === payload.id);
     if (idx >= 0) {
-      store.employees[idx] = payload;
+      store.employees[idx] = Object.assign({}, store.employees[idx], payload);
       showToast(`Updated ${payload.fullName}.`, 'success');
     } else {
       store.employees.push(payload);
-      showToast(`Added ${payload.fullName}.`, 'success');
+      showToast(`Added ${payload.fullName} to Staff Vault.`, 'success');
     }
 
+    // Re-sync locked shift entries for this employee so department/name/taxi stay accurate
+    Object.keys(store.dailyLogs || {}).forEach(dateStr => {
+      const log = store.dailyLogs[dateStr];
+      if (!log || !Array.isArray(log.entries)) return;
+      log.entries = log.entries.map(entry => {
+        if (entry.empId === payload.id || entry.employeeId === payload.id) {
+          return normalizeShiftEntry(Object.assign({}, entry, {
+            empId: payload.id,
+            employeeId: payload.id,
+            pilotNumber: payload.pilotNumber,
+            employeeName: payload.fullName,
+            dept: payload.dept,
+            taxiEligible: payload.taxiEligible
+          }), store.employees);
+        }
+        return entry;
+      });
+    });
+
+    resetStaffForm();
     saveState();
-    closeEmployeeModal();
   }
 
   function deleteEmployee(empId) {
     const store = getActiveStore();
     const emp = store.employees.find(e => e.id === empId);
     if (!emp) return;
-    if (!confirm(`Remove ${emp.fullName} from the staff vault? (Tip: Mark as RESIGNED with an End Date instead if they need to appear in uFiling exports.)`)) {
+    if (!confirm(`Remove ${emp.fullName} from the Staff Vault? (Tip: Mark as RESIGNED with an End Date instead if they need to appear in uFiling exports.)`)) {
       return;
     }
     store.employees = store.employees.filter(e => e.id !== empId);
+    if (editingEmployeeId === empId) resetStaffForm();
     saveState();
     showToast(`Deleted ${emp.fullName}.`, 'info');
-  }
-
-  function processBulkStaffPaste() {
-    const raw = (document.getElementById('bulkStaffTextarea')?.value || '').trim();
-    if (!raw) {
-      showToast('Paste JSON array or CSV lines first.', 'warning');
-      return;
-    }
-    const store = getActiveStore();
-    let importedCount = 0;
-
-    if (raw.startsWith('[')) {
-      try {
-        const arr = JSON.parse(raw);
-        if (!Array.isArray(arr)) throw new Error('Expected JSON array');
-        arr.forEach(item => {
-          const norm = normalizeEmployee(item);
-          if (!norm.fullName) return;
-          const existingIdx = store.employees.findIndex(e => (norm.idNumber && e.idNumber === norm.idNumber) || e.fullName.toLowerCase() === norm.fullName.toLowerCase());
-          if (existingIdx >= 0) {
-            norm.id = store.employees[existingIdx].id;
-            store.employees[existingIdx] = norm;
-          } else {
-            store.employees.push(norm);
-          }
-          importedCount++;
-        });
-      } catch (err) {
-        showToast('Invalid JSON array format: ' + err.message, 'error');
-        return;
-      }
-    } else {
-      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      lines.forEach(line => {
-        const parts = line.split(',').map(p => p.trim());
-        if (parts.length < 2) return;
-        const norm = normalizeEmployee({
-          pilotNumber: parts[0],
-          fullName: parts[1],
-          idNumber: parts[2] || '',
-          dept: parts[3] || 'FOH',
-          role: parts[4] || '',
-          payType: parts[5] || 'WEEKLY_HOURLY',
-          rate: parseFloat(parts[6]) || 0,
-          taxiEligible: String(parts[7] || '').toLowerCase() === 'true',
-          status: parts[8] || 'ACTIVE'
-        });
-        if (!norm.fullName) return;
-        const existingIdx = store.employees.findIndex(e => (norm.idNumber && e.idNumber === norm.idNumber) || e.fullName.toLowerCase() === norm.fullName.toLowerCase());
-        if (existingIdx >= 0) {
-          norm.id = store.employees[existingIdx].id;
-          store.employees[existingIdx] = norm;
-        } else {
-          store.employees.push(norm);
-        }
-        importedCount++;
-      });
-    }
-
-    saveState();
-    document.getElementById('bulkStaffModal')?.classList.add('hidden');
-    showToast(`Imported/updated ${importedCount} staff records.`, 'success');
   }
 
   /* --------------------------------------------------------------------------
    * 8. Tab Navigation, JSON Backup/Restore & Header Controls
    * -------------------------------------------------------------------------- */
-  function switchTab(tabId) {
-    document.querySelectorAll('.tab-panel').forEach(panel => {
-      panel.classList.toggle('hidden', panel.id !== tabId);
+  function switchTab(panelId) {
+    document.querySelectorAll('.tabPanel').forEach(panel => {
+      panel.classList.toggle('hidden', panel.id !== panelId);
     });
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      const active = btn.getAttribute('data-tab') === tabId;
-      btn.classList.toggle('bg-slate-900', active);
+    document.querySelectorAll('.navTabBtn').forEach(btn => {
+      const active = btn.getAttribute('data-tab-target') === panelId;
+      btn.classList.toggle('bg-[#4B6B88]', active);
       btn.classList.toggle('text-white', active);
-      btn.classList.toggle('text-slate-600', !active);
-      btn.classList.toggle('hover:bg-slate-100', !active);
+      btn.classList.toggle('text-slate-700', !active);
+      btn.classList.toggle('hover:bg-[#EDF3F8]', !active);
     });
   }
 
@@ -779,16 +901,30 @@
       try {
         const parsed = JSON.parse(evt.target.result);
         if (!parsed || !parsed.stores) throw new Error('Invalid payroll backup structure');
+
+        const registry = Object.assign({}, DEFAULT_STORES, parsed.storeRegistry || {});
+        const stores = {};
+        Object.keys(registry).forEach(code => {
+          stores[code] = migrateStoreObject(parsed.stores[code], code);
+        });
+        Object.keys(parsed.stores).forEach(code => {
+          if (code === 'sabino_spur') return;
+          if (!registry[code]) registry[code] = { code, name: code, shortName: code, location: 'South Africa' };
+          if (!stores[code]) stores[code] = migrateStoreObject(parsed.stores[code], code);
+        });
+
+        let nextActive = parsed.activeStore || 'SAB';
+        if (nextActive === 'sabino_spur') nextActive = 'SAB';
+        if (!registry[nextActive]) nextActive = 'SAB';
+
         AppState = {
-          activeStore: (parsed.activeStore && STORES[parsed.activeStore]) ? parsed.activeStore : 'SAB',
+          activeStore: nextActive,
           activeWeekStart: getMondayOfWeek(parsed.activeWeekStart || todayISO()),
           activeImportDate: parsed.activeImportDate || todayISO(),
-          activePayrollMonth: parsed.activePayrollMonth || todayISO().slice(0, 7),
-          stores: {
-            SAB: migrateStoreObject(parsed.stores.SAB, 'SAB'),
-            TDK: migrateStoreObject(parsed.stores.TDK, 'TDK'),
-            '1702': migrateStoreObject(parsed.stores['1702'], '1702')
-          }
+          activePayrollMonth: (parsed.activePayrollMonth || todayISO().slice(0, 7)).slice(0, 7),
+          includeSdl: Boolean(parsed.includeSdl),
+          storeRegistry: registry,
+          stores
         };
         saveState();
         syncHeaderInputsFromState();
@@ -803,10 +939,9 @@
   }
 
   function syncHeaderInputsFromState() {
-    const storeSel = document.getElementById('storeSelector');
-    if (storeSel) storeSel.value = AppState.activeStore;
+    syncStoreDropdownOptions();
 
-    const weekInput = document.getElementById('activeWeekStart');
+    const weekInput = document.getElementById('activeWeekInput');
     if (weekInput) weekInput.value = AppState.activeWeekStart;
 
     const importDateInput = document.getElementById('importShiftDate');
@@ -814,34 +949,30 @@
       importDateInput.value = AppState.activeImportDate || todayISO();
     }
 
-    const monthInput = document.getElementById('payrollMonthInput');
-    if (monthInput && !monthInput.value) {
+    const monthInput = document.getElementById('activeMonthInput');
+    if (monthInput) {
       monthInput.value = AppState.activePayrollMonth || todayISO().slice(0, 7);
     }
 
     renderWeekLockChips();
-    renderPermitComplianceBanner();
-    populateRegisterEmployeeDropdowns();
+    renderComplianceBanner();
     renderStaffTable();
   }
 
   function initStoreDataBindings() {
-    // Tab navigation
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
-    });
-
-    // Store selector
-    const storeSel = document.getElementById('storeSelector');
+    // Store selector & add store
+    const storeSel = document.getElementById('activeStoreSelect');
     if (storeSel) {
       storeSel.addEventListener('change', () => {
         AppState.activeStore = storeSel.value;
+        resetStaffForm();
         saveState();
       });
     }
+    document.getElementById('btnAddStore')?.addEventListener('click', handleAddNewStore);
 
     // Active week controls
-    const weekInput = document.getElementById('activeWeekStart');
+    const weekInput = document.getElementById('activeWeekInput');
     if (weekInput) {
       weekInput.addEventListener('change', () => {
         if (!weekInput.value) return;
@@ -866,30 +997,29 @@
       saveState();
     });
 
-    // JSON Backup & Restore
-    document.getElementById('btnBackupJson')?.addEventListener('click', exportJsonBackup);
-    document.getElementById('btnRestoreJson')?.addEventListener('click', () => {
-      document.getElementById('restoreJsonInput')?.click();
-    });
-    document.getElementById('restoreJsonInput')?.addEventListener('change', handleRestoreJsonFile);
+    // Active month control
+    const monthInput = document.getElementById('activeMonthInput');
+    if (monthInput) {
+      monthInput.addEventListener('change', () => {
+        if (!monthInput.value) return;
+        AppState.activePayrollMonth = monthInput.value.slice(0, 7);
+        saveState();
+      });
+    }
 
-    // Staff Vault search, filters & modal
+    // JSON Backup & Restore
+    document.getElementById('btnExportJsonBackup')?.addEventListener('click', exportJsonBackup);
+    document.getElementById('btnImportJsonBackup')?.addEventListener('click', () => {
+      document.getElementById('jsonBackupFileInput')?.click();
+    });
+    document.getElementById('jsonBackupFileInput')?.addEventListener('change', handleRestoreJsonFile);
+
+    // Staff Vault search, filters & form
     document.getElementById('staffSearchInput')?.addEventListener('input', renderStaffTable);
     document.getElementById('staffStatusFilter')?.addEventListener('change', renderStaffTable);
-    document.getElementById('btnAddEmployee')?.addEventListener('click', () => openEmployeeModal(null));
-    document.getElementById('btnCloseEmployeeModal')?.addEventListener('click', closeEmployeeModal);
-    document.getElementById('btnCancelEmployeeModal')?.addEventListener('click', closeEmployeeModal);
-    document.getElementById('employeeForm')?.addEventListener('submit', handleSaveEmployeeForm);
+    document.getElementById('staffForm')?.addEventListener('submit', handleSaveStaffForm);
+    document.getElementById('btnResetStaffForm')?.addEventListener('click', resetStaffForm);
 
-    document.getElementById('btnBulkImportStaff')?.addEventListener('click', () => {
-      document.getElementById('bulkStaffModal')?.classList.remove('hidden');
-    });
-    document.getElementById('btnCloseBulkStaffModal')?.addEventListener('click', () => {
-      document.getElementById('bulkStaffModal')?.classList.add('hidden');
-    });
-    document.getElementById('btnProcessBulkStaff')?.addEventListener('click', processBulkStaffPaste);
-
-    // Listen for global state refreshes
     window.addEventListener('stateChanged', syncHeaderInputsFromState);
     window.addEventListener('dayLocked', renderWeekLockChips);
 
@@ -900,10 +1030,10 @@
    * 9. Public API Export (Window-Level & Namespace)
    * -------------------------------------------------------------------------- */
   const PayrollStore = {
-    STORES,
+    STORES: DEFAULT_STORES,
     getState: () => AppState,
     getActiveStore,
-    getActiveStoreMeta: () => STORES[AppState.activeStore] || STORES.SAB,
+    getActiveStoreMeta,
     saveState,
     todayISO,
     parseLocalDate,
@@ -913,7 +1043,9 @@
     getSundayOfWeek,
     getWeekDates,
     getLastFridayOfMonth,
+    getMonthDateBounds,
     getWeeksForMonth,
+    getOverlappingWeeksForMonth,
     extractDobAndAgeFromSaId,
     calcMonthlyPaye2027,
     calcUif,
@@ -924,6 +1056,8 @@
     normalizeDept,
     getPnlDeptGroup,
     normalizeEmployee,
+    normalizeShiftEntry,
+    renderStaffTable,
     emitStateChanged,
     emitDayLocked,
     emitImportDateSelected,
