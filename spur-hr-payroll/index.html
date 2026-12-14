@@ -489,22 +489,56 @@
         <!-- PAID LEAVE LOG -->
         <div class="bg-white border border-[#D8E2EC] rounded-xl p-4 shadow-2xs space-y-3 text-xs">
           <h3 class="text-sm font-bold text-slate-900">BCEA Paid Leave Register (Annual / Sick / Family)</h3>
-          <form id="leaveForm" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <select id="leaveEmpSelect" required class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-white"></select>
-            <select id="leaveType" class="border border-[#C5D4E2] rounded px-2 py-1.5 bg-white">
-              <option value="ANNUAL">Annual Leave</option>
-              <option value="SICK">Sick Leave (Medical Cert)</option>
-              <option value="FAMILY">Family Responsibility</option>
-            </select>
-            <input type="date" id="leaveDate" required class="border border-[#C5D4E2] rounded px-2 py-1.5 font-mono" />
-            <input type="number" step="0.5" min="0.5" max="45" id="leaveHours" value="8" required placeholder="Paid Hours" class="border border-[#C5D4E2] rounded px-2 py-1.5 font-mono" />
-            <input type="text" id="leaveNotes" placeholder="Notes / Cert Ref" class="border border-[#C5D4E2] rounded px-2 py-1.5" />
-            <button type="submit" class="py-1.5 rounded bg-[#2E7D5B] text-white font-bold">Log Paid Leave</button>
+          <form id="leaveForm" class="space-y-2">
+            <input type="hidden" id="leaveEditId" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Staff Member</label>
+                <select id="leaveEmpSelect" required class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white"></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Leave Type</label>
+                <select id="leaveType" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 bg-white">
+                  <option value="ANNUAL">Annual Leave</option>
+                  <option value="SICK">Sick Leave (Medical Cert)</option>
+                  <option value="FAMILY">Family Responsibility</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">From Date</label>
+                <input type="date" id="leaveFromDate" required class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">To Date</label>
+                <input type="date" id="leaveToDate" required class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Total Paid Hours</label>
+                <input type="number" step="0.01" min="0.5" max="360" id="leaveHours" value="8" required placeholder="Total Paid Hours" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5 font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Notes / Cert Ref</label>
+                <input type="text" id="leaveNotes" placeholder="Notes / Cert Ref" class="w-full border border-[#C5D4E2] rounded px-2 py-1.5" />
+              </div>
+            </div>
+
+            <div id="leaveSplitPreview" class="text-[11px] font-semibold text-[#1E523A] bg-[#E5F3EC] border border-[#BFE0CF] rounded px-2.5 py-1.5">
+              Split: 1 day(s) &times; 8.00h/day = 8.00h total (paid at 1.0x ordinary rate).
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button type="submit" id="btnSaveLeave" class="flex-1 py-1.5 rounded bg-[#2E7D5B] hover:bg-[#236347] text-white font-bold">Log Paid Leave</button>
+              <button type="button" id="btnCancelEditLeave" class="hidden px-3 py-1.5 rounded bg-white hover:bg-slate-50 border border-[#C5D4E2] text-slate-700 font-semibold">Cancel</button>
+            </div>
           </form>
+
           <div class="overflow-x-auto border border-[#E2E8F0] rounded">
             <table class="w-full text-left border-collapse">
               <thead class="bg-[#EDF3F8]">
-                <tr><th class="p-1.5">Staff</th><th class="p-1.5">Type</th><th class="p-1.5">Date</th><th class="p-1.5 text-right">Hours</th><th class="p-1.5">Notes</th><th class="p-1.5">Action</th></tr>
+                <tr><th class="p-1.5">Staff</th><th class="p-1.5">Type</th><th class="p-1.5">Date Range</th><th class="p-1.5 text-right">Total Hrs</th><th class="p-1.5">Notes</th><th class="p-1.5">Action</th></tr>
               </thead>
               <tbody id="leaveTableBody" class="divide-y divide-[#E5ECF2]"></tbody>
             </table>
