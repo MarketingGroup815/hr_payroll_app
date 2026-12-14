@@ -20,38 +20,38 @@
     }
 
     /* =====================================================================
-       EXECUTIVE A4 SINGLE-PAGE PAYSLIP LAYOUT (SCREEN PREVIEW + PRINT/PDF)
+       EXECUTIVE A4 SINGLE-PAGE PAYSLIP LAYOUT (COMPACT PROFESSIONAL SCALE)
        ===================================================================== */
     .ps-card {
       background: #FFFFFF;
       border: 1px solid #CBD5E1;
-      border-radius: 8px;
-      padding: 16px 18px;
+      border-radius: 6px;
+      padding: 12px 14px;
       color: #1E293B;
-      font-size: 11px;
-      line-height: 1.35;
+      font-size: 9px;
+      line-height: 1.25;
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
     .ps-header {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 228px;
-      gap: 14px;
+      grid-template-columns: minmax(0, 1fr) 202px;
+      gap: 10px;
       align-items: start;
-      border-bottom: 2px solid #1E3B56;
-      padding-bottom: 10px;
-      margin-bottom: 10px;
+      border-bottom: 1.5px solid #1E3B56;
+      padding-bottom: 7px;
+      margin-bottom: 7px;
     }
     .ps-brand {
       display: flex;
       align-items: flex-start;
-      gap: 11px;
+      gap: 9px;
       min-width: 0;
     }
     .ps-logo-img-wrap {
-      width: 54px;
-      height: 54px;
-      border-radius: 6px;
+      width: 42px;
+      height: 42px;
+      border-radius: 5px;
       border: 1px solid #E2E8F0;
       background: #FFFFFF;
       display: flex;
@@ -59,7 +59,7 @@
       justify-content: center;
       overflow: hidden;
       flex-shrink: 0;
-      padding: 3px;
+      padding: 2px;
     }
     .ps-logo-img-wrap img {
       max-width: 100%;
@@ -67,9 +67,9 @@
       object-fit: contain;
     }
     .ps-logo-mono {
-      width: 54px;
-      height: 54px;
-      border-radius: 6px;
+      width: 42px;
+      height: 42px;
+      border-radius: 5px;
       background: #1E3B56;
       color: #FFFFFF;
       border: 1px solid #14293D;
@@ -80,51 +80,52 @@
       flex-shrink: 0;
     }
     .ps-brand-name {
-      font-size: 15px;
+      font-size: 12.5px;
       font-weight: 800;
       color: #1E3B56;
-      line-height: 1.2;
+      line-height: 1.15;
       letter-spacing: -0.01em;
     }
     .ps-brand-legal {
-      font-size: 11px;
+      font-size: 9.5px;
       font-weight: 700;
       color: #334155;
       margin-top: 1px;
     }
     .ps-brand-sub {
-      font-size: 10.5px;
+      font-size: 8.5px;
       color: #475569;
-      margin-top: 2px;
+      margin-top: 1px;
+      line-height: 1.2;
     }
     .ps-brand-reg {
-      font-size: 9.5px;
+      font-size: 8px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       color: #475569;
-      margin-top: 3px;
+      margin-top: 2px;
     }
     .ps-meta-box {
       border: 1px solid #B9CDE0;
       background: #F8FAFC;
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 10.5px;
+      border-radius: 5px;
+      padding: 5px 8px;
+      font-size: 8.5px;
     }
     .ps-meta-title {
-      font-size: 10.5px;
+      font-size: 8.5px;
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: #1E3B56;
       border-bottom: 1px solid #E2E8F0;
-      padding-bottom: 4px;
-      margin-bottom: 4px;
+      padding-bottom: 3px;
+      margin-bottom: 3px;
     }
     .ps-meta-row {
       display: flex;
       justify-content: space-between;
-      gap: 8px;
-      padding: 1.5px 0;
+      gap: 6px;
+      padding: 1px 0;
     }
     .ps-meta-lbl {
       color: #64748B;
@@ -139,22 +140,23 @@
     .ps-emp-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 20px;
-      row-gap: 4px;
+      column-gap: 14px;
+      row-gap: 2.5px;
       background: #F8FAFC;
       border: 1px solid #E2E8F0;
-      border-radius: 6px;
-      padding: 8px 12px;
-      margin-bottom: 10px;
-      font-size: 10.5px;
+      border-radius: 5px;
+      padding: 6px 9px;
+      margin-bottom: 7px;
+      font-size: 8.5px;
     }
     .ps-emp-item {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      gap: 8px;
+      gap: 6px;
       border-bottom: 1px solid rgba(226, 232, 240, 0.85);
-      padding-bottom: 3px;
+      padding-bottom: 2px;
+      min-width: 0;
     }
     .ps-emp-item.no-border {
       border-bottom: none;
@@ -164,11 +166,13 @@
       color: #64748B;
       font-weight: 600;
       white-space: nowrap;
+      flex-shrink: 0;
     }
     .ps-emp-val {
       color: #0F172A;
       font-weight: 600;
       text-align: right;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -178,35 +182,37 @@
     }
     .ps-table-wrap {
       border: 1px solid #CBD5E1;
-      border-radius: 6px;
+      border-radius: 5px;
       overflow: hidden;
-      margin-bottom: 9px;
+      margin-bottom: 7px;
     }
     .ps-table {
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      font-size: 10.5px;
+      font-size: 8.5px;
     }
     .ps-table th {
-      padding: 5px 9px;
+      padding: 3.5px 8px;
+      font-size: 8px;
       font-weight: 700;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.03em;
       color: #FFFFFF;
     }
+    /* Earnings 4-column widths */
     .ps-table th.col-desc,
     .ps-table td.col-desc {
-      width: 44%;
+      width: 46%;
       text-align: left;
     }
     .ps-table th.col-rate,
     .ps-table td.col-rate {
-      width: 18%;
+      width: 17%;
       text-align: right;
     }
     .ps-table th.col-qty,
     .ps-table td.col-qty {
-      width: 20%;
+      width: 19%;
       text-align: right;
     }
     .ps-table th.col-amt,
@@ -214,71 +220,84 @@
       width: 18%;
       text-align: right;
     }
+    /* Deductions 2-column widths (Description + Amount ZAR) */
+    .ps-table th.col-ded-desc,
+    .ps-table td.col-ded-desc {
+      width: 78%;
+      text-align: left;
+    }
+    .ps-table th.col-ded-amt,
+    .ps-table td.col-ded-amt {
+      width: 22%;
+      text-align: right;
+    }
     .ps-table td {
-      padding: 4.5px 9px;
+      padding: 3px 8px;
       border-top: 1px solid #E2E8F0;
+      line-height: 1.2;
     }
     .ps-table tfoot td {
-      padding: 5.5px 9px;
+      padding: 4px 8px;
       border-top: 1px solid #CBD5E1;
       font-weight: 700;
     }
     .ps-mid-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 10px;
-      font-size: 10.5px;
+      gap: 8px;
+      margin-bottom: 7px;
+      font-size: 8.5px;
     }
     .ps-box {
       border: 1px solid #E2E8F0;
       background: #F8FAFC;
-      border-radius: 6px;
-      padding: 7px 10px;
+      border-radius: 5px;
+      padding: 5px 8px;
     }
     .ps-box-title {
-      font-size: 9.5px;
+      font-size: 8px;
       font-weight: 700;
       color: #1E3B56;
       text-transform: uppercase;
       letter-spacing: 0.03em;
       border-bottom: 1px solid #E2E8F0;
-      padding-bottom: 3px;
-      margin-bottom: 5px;
+      padding-bottom: 2px;
+      margin-bottom: 3.5px;
     }
     .ps-leave-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 6px;
+      gap: 5px;
       text-align: center;
     }
     .ps-leave-cell {
       background: #FFFFFF;
       border: 1px solid #E2E8F0;
       border-radius: 4px;
-      padding: 3px 4px;
+      padding: 2px 4px;
     }
     .ps-net-box {
       background: #E5F3EC;
-      border: 2px solid #2E7D5B;
-      border-radius: 6px;
-      padding: 8px 12px;
+      border: 1.5px solid #2E7D5B;
+      border-radius: 5px;
+      padding: 6px 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
     }
     .ps-footer-note {
-      margin-top: 6px;
+      margin-top: 5px;
       text-align: center;
-      font-size: 9.5px;
+      font-size: 8px;
       color: #64748B;
+      line-height: 1.2;
     }
 
     @media print {
       @page {
         size: A4 portrait;
-        margin: 8mm 10mm;
+        margin: 6mm 8mm;
       }
       html, body {
         background: #FFFFFF !important;
@@ -327,10 +346,18 @@
         break-after: page !important;
         page-break-after: always !important;
         margin: 0 !important;
-        padding: 12px 14px !important;
+        padding: 9px 11px !important;
+        font-size: 8.5px !important;
         box-shadow: none !important;
         border: 1px solid #CBD5E1 !important;
-        border-radius: 6px !important;
+        border-radius: 5px !important;
+      }
+      .ps-table td {
+        padding: 2.5px 7px !important;
+      }
+      .ps-table th,
+      .ps-table tfoot td {
+        padding: 3px 7px !important;
       }
       .ps-card:last-child,
       .payslip-card:last-child {
@@ -974,12 +1001,12 @@
 
   <!-- BCEA SECTION 32 PAYSLIP PRINT MODAL -->
   <div id="payslipPrintModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 overflow-y-auto p-4">
-    <div id="payslipPrintShell" class="max-w-4xl mx-auto bg-slate-100 rounded-xl shadow-xl border border-slate-300 overflow-hidden">
+    <div id="payslipPrintShell" class="max-w-3xl mx-auto bg-slate-100 rounded-xl shadow-xl border border-slate-300 overflow-hidden">
       <div class="no-print bg-white border-b border-slate-300 px-4 py-3 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-bold text-slate-900">BCEA Section 32 Itemized Payslips</h3>
-            <p class="text-[11px] text-slate-500">Fits cleanly on 1 A4 page per employee with automatic page breaks when batch printing.</p>
+            <p class="text-[11px] text-slate-500">Compact executive layout — fits cleanly on 1 A4 page per employee.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" id="btnToggleBranchBrand" class="px-3 py-1.5 rounded-lg bg-[#EDF3F8] hover:bg-[#DCE7F2] border border-[#C5D4E2] text-xs font-semibold text-[#1E3B56]">Branch Logo &amp; Header</button>
