@@ -1,8 +1,8 @@
 /* ============================================================================
  * exports-payslips.js
  * SARS 2026/27 PAYE + Age Rebates, UIF / SDL Engine, BCEA Section 32 Printable
- * Payslips (Single-Page A4 Layout), openHR CSVs, Dept of Labour uFiling Bulk
- * CSV, and Live-Formula xlsx-js-style Excel Workbooks (BOH, FOH & General)
+ * Payslips (Compact Single-Page A4 Layout), openHR CSVs, Dept of Labour
+ * uFiling Bulk CSV, and Live-Formula xlsx-js-style Excel Workbooks
  * ============================================================================ */
 
 (function (global) {
@@ -891,7 +891,7 @@
 
   /* --------------------------------------------------------------------------
    * 4. BCEA Section 32 Executive Printable / PDF Payslip Generator
-   *    (Single-Page A4 Layout, 4-Column Tables, No YTD, No Signature Blocks)
+   *    (Compact Single-Page A4 Layout, 2-Col Deductions, No YTD, No Signatures)
    * -------------------------------------------------------------------------- */
   let activePayslipContext = { type: 'WEEKLY', singleEmpId: null };
 
@@ -1036,8 +1036,8 @@
            <img src="${meta.logoDataUrl}" alt="${PayrollStore.escapeHtml(branchName)} Logo" />
          </div>`
       : `<div class="ps-logo-mono">
-           <span style="font-size:14px;font-weight:800;letter-spacing:0.05em;line-height:1;">${PayrollStore.escapeHtml((meta.code || 'HR').slice(0, 4))}</span>
-           <span style="font-size:7px;text-transform:uppercase;letter-spacing:0.12em;color:#CBD5E1;margin-top:3px;">PAYROLL</span>
+           <span style="font-size:12px;font-weight:800;letter-spacing:0.05em;line-height:1;">${PayrollStore.escapeHtml((meta.code || 'HR').slice(0, 4))}</span>
+           <span style="font-size:6px;text-transform:uppercase;letter-spacing:0.12em;color:#CBD5E1;margin-top:2px;">PAYROLL</span>
          </div>`;
 
     const periodLabel = isWeekly
@@ -1048,7 +1048,7 @@
       ? `${meta.code || 'PS'}-${String(item.periodEnd || '').replace(/-/g, '')}-${item.emp.pilotNumber || slipSeq}`
       : `${meta.code || 'PS'}-${String(item.monthStr || '').replace('-', '')}-${item.emp.pilotNumber || slipSeq}`;
 
-    // 4-Column Earnings Rows: [Description, Rate, Quantity / Hours, Amount (ZAR)] — NO YTD Column
+    // 4-Column Earnings Rows: [Description, Rate, Quantity / Hours, Amount (ZAR)]
     const earningsRows = [];
     if (isWeekly) {
       if (item.emp.payType === 'WEEKLY_FIXED') {
@@ -1107,59 +1107,45 @@
       ]);
     }
 
-    // 4-Column Deductions Rows: [Description, Reference / Rate, Basis, Amount (ZAR)] — NO YTD Column
+    // 2-Column Deductions Rows: [Description, Amount (ZAR)] — Reference & Basis removed
     const deductionRows = [];
     if (!isWeekly) {
       deductionRows.push([
         'PAYE Income Tax (SARS 2026/27)',
-        item.age !== null ? `Age ${item.age} Rebate` : 'Primary Rebate',
-        'Statutory',
         PayrollStore.formatZar(item.paye)
       ]);
     }
     deductionRows.push([
       'UIF Employee Contribution (1%)',
-      '1.00%',
-      isWeekly ? 'Cap R4,087.38/wk' : 'Cap R17,712/mo',
       PayrollStore.formatZar(item.uifEmp)
     ]);
     if (isWeekly && item.taxiDed > 0) {
       deductionRows.push([
         'Night Shift Taxi Recovery',
-        'R 10.00',
-        `${item.hours.taxiTrips} trip(s)`,
         PayrollStore.formatZar(item.taxiDed)
       ]);
     }
     if (item.uniformDed > 0) {
       deductionRows.push([
-        'Uniform Installment (BCEA Sec 34)',
-        item.uniformNote || 'Authorized',
-        'Installment',
+        item.uniformNote ? `Uniform Installment — ${item.uniformNote}` : 'Uniform Installment (BCEA Sec 34)',
         PayrollStore.formatZar(item.uniformDed)
       ]);
     }
     if (item.loanDed > 0) {
       deductionRows.push([
-        'Staff Loan / Advance Repayment',
-        item.loanNote || 'Authorized',
-        'Installment',
+        item.loanNote ? `Staff Loan / Advance — ${item.loanNote}` : 'Staff Loan / Advance Repayment',
         PayrollStore.formatZar(item.loanDed)
       ]);
     }
     if (item.breakageDed > 0) {
       deductionRows.push([
-        'Breakage / Shortage Recovery',
-        item.breakageNote || 'Signed + Hearing',
-        '25% Net Cap',
+        item.breakageNote ? `Breakage / Shortage — ${item.breakageNote}` : 'Breakage / Shortage Recovery',
         PayrollStore.formatZar(item.breakageDed)
       ]);
     }
     if (item.otherDed > 0) {
       deductionRows.push([
         'Other Authorized Deduction',
-        'Payroll Adjustment',
-        '1.00',
         PayrollStore.formatZar(item.otherDed)
       ]);
     }
@@ -1170,7 +1156,7 @@
 
     const leaveBal = calculateBceaLeaveBalances(item.emp, item.payDate, store);
     const sdlRowHtml = !isWeekly
-      ? `<div style="display:flex;justify-content:space-between;padding-top:2px;">
+      ? `<div style="display:flex;justify-content:space-between;padding-top:1.5px;">
            <span style="color:#475569;">Skills Development Levy (SDL 1%):</span>
            <span class="ps-mono" style="font-weight:600;color:#0F172A;">${PayrollStore.formatZar(item.sdlEmpr)}</span>
          </div>`
@@ -1178,7 +1164,7 @@
 
     return `
       <article class="ps-card payslip-card">
-        <!-- HEADER BAND (FIXED SIDE-BY-SIDE GRID FOR PRINT) -->
+        <!-- HEADER BAND -->
         <div class="ps-header">
           <div class="ps-brand">
             ${logoBlockHtml}
@@ -1208,7 +1194,7 @@
           </div>
         </div>
 
-        <!-- EMPLOYEE DETAILS (COMPACT 2-COLUMN GRID) -->
+        <!-- EMPLOYEE DETAILS (2-COLUMN GRID) -->
         <div class="ps-emp-grid">
           <div class="ps-emp-item">
             <span class="ps-emp-lbl">Employee Name:</span>
@@ -1244,7 +1230,7 @@
           </div>
         </div>
 
-        <!-- EARNINGS TABLE (4 COLUMNS — NO YTD) -->
+        <!-- EARNINGS TABLE (4 COLUMNS) -->
         <div class="ps-table-wrap">
           <table class="ps-table">
             <thead>
@@ -1274,41 +1260,37 @@
           </table>
         </div>
 
-        <!-- DEDUCTIONS TABLE (4 COLUMNS — NO YTD) -->
+        <!-- DEDUCTIONS TABLE (2 COLUMNS ONLY — DESCRIPTION & AMOUNT ZAR) -->
         <div class="ps-table-wrap">
           <table class="ps-table">
             <thead>
               <tr style="background:#3D5973;">
-                <th class="col-desc">DEDUCTIONS DESCRIPTION</th>
-                <th class="col-rate">REFERENCE</th>
-                <th class="col-qty">BASIS</th>
-                <th class="col-amt">AMOUNT (ZAR)</th>
+                <th class="col-ded-desc">DEDUCTIONS DESCRIPTION</th>
+                <th class="col-ded-amt">AMOUNT (ZAR)</th>
               </tr>
             </thead>
             <tbody>
               ${deductionRows.map(dr => `
                 <tr>
-                  <td class="col-desc" style="color:#1E293B;font-weight:500;">${PayrollStore.escapeHtml(dr[0])}</td>
-                  <td class="col-rate ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(dr[1])}</td>
-                  <td class="col-qty ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(dr[2])}</td>
-                  <td class="col-amt ps-mono" style="font-weight:600;color:#7F2D2D;">${PayrollStore.escapeHtml(dr[3])}</td>
+                  <td class="col-ded-desc" style="color:#1E293B;font-weight:500;">${PayrollStore.escapeHtml(dr[0])}</td>
+                  <td class="col-ded-amt ps-mono" style="font-weight:600;color:#7F2D2D;">${PayrollStore.escapeHtml(dr[1])}</td>
                 </tr>
               `).join('')}
             </tbody>
             <tfoot>
               <tr style="background:#FDF2F2;color:#7F2D2D;">
-                <td colspan="3" class="col-desc" style="text-transform:uppercase;letter-spacing:0.03em;">TOTAL DEDUCTIONS</td>
-                <td class="col-amt ps-mono">${PayrollStore.formatZar(item.totalDeductions)}</td>
+                <td class="col-ded-desc" style="text-transform:uppercase;letter-spacing:0.03em;">TOTAL DEDUCTIONS</td>
+                <td class="col-ded-amt ps-mono">${PayrollStore.formatZar(item.totalDeductions)}</td>
               </tr>
             </tfoot>
           </table>
         </div>
 
-        <!-- STATUTORY EMPLOYER CONTRIBUTIONS & BCEA LEAVE BALANCES (SIDE-BY-SIDE) -->
+        <!-- STATUTORY EMPLOYER CONTRIBUTIONS & BCEA LEAVE BALANCES -->
         <div class="ps-mid-grid">
           <div class="ps-box">
             <div class="ps-box-title">Employer Statutory Contributions (Non-Deductible)</div>
-            <div style="display:flex;justify-content:space-between;padding:2px 0;">
+            <div style="display:flex;justify-content:space-between;padding:1.5px 0;">
               <span style="color:#475569;">Employer UIF Contribution (1%):</span>
               <span class="ps-mono" style="font-weight:600;color:#0F172A;">${PayrollStore.formatZar(item.uifEmpr)}</span>
             </div>
@@ -1319,30 +1301,30 @@
             <div class="ps-box-title">BCEA Leave Balances (Days Remaining)</div>
             <div class="ps-leave-grid">
               <div class="ps-leave-cell">
-                <div style="font-size:9.5px;color:#64748B;">Annual</div>
+                <div style="font-size:8px;color:#64748B;">Annual</div>
                 <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.annualRemaining.toFixed(2)}</div>
               </div>
               <div class="ps-leave-cell">
-                <div style="font-size:9.5px;color:#64748B;">Sick</div>
+                <div style="font-size:8px;color:#64748B;">Sick</div>
                 <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.sickRemaining.toFixed(2)}</div>
               </div>
               <div class="ps-leave-cell">
-                <div style="font-size:9.5px;color:#64748B;">Family</div>
+                <div style="font-size:8px;color:#64748B;">Family</div>
                 <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.familyRemaining.toFixed(2)}</div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- HIGHLIGHTED NET PAYOUT CARD (NO SIGNATURES) -->
+        <!-- HIGHLIGHTED NET PAYOUT CARD -->
         <div class="ps-net-box">
           <div>
-            <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">Net Payout via EFT</div>
-            <div style="font-size:10.5px;font-weight:600;color:#1E293B;margin-top:2px;">${PayrollStore.escapeHtml(formatZarInWords(item.netPay))}</div>
+            <div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">Net Payout via EFT</div>
+            <div style="font-size:8.5px;font-weight:600;color:#1E293B;margin-top:1px;">${PayrollStore.escapeHtml(formatZarInWords(item.netPay))}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;">
-            <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">NET PAYOUT</div>
-            <div class="ps-mono" style="font-size:17px;font-weight:800;color:#1E523A;line-height:1.15;">${PayrollStore.formatZar(item.netPay)}</div>
+            <div style="font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">NET PAYOUT</div>
+            <div class="ps-mono" style="font-size:13.5px;font-weight:800;color:#1E523A;line-height:1.15;">${PayrollStore.formatZar(item.netPay)}</div>
           </div>
         </div>
 
