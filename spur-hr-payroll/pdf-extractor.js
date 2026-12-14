@@ -64,6 +64,12 @@
     return `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
   }
 
+  function getRequiredBreakMins(totalDayMins) {
+    if (totalDayMins > 600) return 60;
+    if (totalDayMins >= 480) return 30;
+    return 0;
+  }
+
   function parseTimeTokenToMins(token) {
     const clean = String(token || '').trim().toUpperCase();
     const m = clean.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
@@ -609,8 +615,7 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 4. Shift Evaluation Engine (Chronological Sort, <5m Filter, Mid-Shift NSO
-   *    Suppression, Break Shortfalls & R10 Night Shift Allowance)
+   * 4. Shift Evaluation Engine (Total Day Hours First -> Break Rule Deduction)
    * -------------------------------------------------------------------------- */
   function evaluateEmployeeDayEntry(emp, dateStr, rawEvents) {
     const store = PayrollStore.getActiveStore();
@@ -655,7 +660,7 @@
       meaningfulEvents.push(ev);
     });
 
-    let completedRawMins = 0;
+    let workedSegmentsMins = 0;
     let breakMins = 0;
     let firstInMins = null;
     let maxOutMins = 0;
@@ -664,12 +669,18 @@
       const seg = closedShifts[i];
       if (firstInMins === null || seg.inMins < firstInMins) firstInMins = seg.inMins;
       if (seg.outMins > maxOutMins) maxOutMins = seg.outMins;
-      completedRawMins += (seg.outMins - seg.inMins);
+      workedSegmentsMins += (seg.outMins - seg.inMins);
       if (i > 0) {
         const gap = seg.inMins - closedShifts[i - 1].outMins;
         if (gap > 0) breakMins += gap;
       }
     }
+
+    // Step 1: Calculate total hours for the day (earliest clock-in to final clock-out)
+    const spanMins = (firstInMins !== null && maxOutMins > firstInMins)
+      ? (maxOutMins - firstInMins)
+      : 0;
+    const totalDayMins = Math.max(workedSegmentsMins, spanMins);
 
     const punchesText = meaningfulEvents.length > 0
       ? meaningfulEvents.map(e => `${e.inStr}–${e.outStr}`).join(' | ')
@@ -687,8 +698,8 @@
       } else if (badEv && badEv.type === 'NSO_NEXT_DAY') {
         reason = `NSO (Next-day logout > 01:00 AM on shift ${shiftNum})`;
       }
-      if (completedRawMins > 0) {
-        reason += ` [${minsToHHMM(completedRawMins)} completed]`;
+      if (workedSegmentsMins > 0) {
+        reason += ` [${minsToHHMM(workedSegmentsMins)} completed]`;
       }
 
       const firstEv = meaningfulEvents[0];
@@ -711,7 +722,7 @@
         breakMins: 0,
         requiredBreakMins: 0,
         breakShortfallMins: 0,
-        partialMins: completedRawMins,
+        partialMins: workedSegmentsMins,
         finalMins: 0,
         hours: 0,
         decimalHours: 0,
@@ -727,9 +738,11 @@
       }, store.employees);
     }
 
-    const requiredBreakMins = completedRawMins > 600 ? 60 : completedRawMins >= 480 ? 30 : 0;
+    // Step 2: Deduct break times according to rules (<8h = 0m, 8h-10h = 30m, >10h = 60m)
+    const requiredBreakMins = getRequiredBreakMins(totalDayMins);
     const breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
-    const finalMins = Math.max(0, completedRawMins - breakShortfallMins);
+    const effectiveBreakMins = Math.max(breakMins, requiredBreakMins);
+    const finalMins = Math.max(0, totalDayMins - effectiveBreakMins);
     const decimalHours = round2(finalMins / 60);
     const taxiEligible = PayrollStore.isTaxiEligibleEmployee(emp);
     const earnsTaxi = taxiEligible && finalMins > 0 && maxOutMins > 1080;
@@ -748,7 +761,7 @@
       rawEvents: meaningfulEvents,
       closedShifts,
       punchesText,
-      rawMins: completedRawMins,
+      rawMins: totalDayMins,
       breakMins,
       requiredBreakMins,
       breakShortfallMins,
@@ -772,9 +785,25 @@
     const e = Object.assign({}, entry);
     const taxiEligible = emp ? PayrollStore.isTaxiEligibleEmployee(emp) : (!PayrollStore.isManagerRole(e) && e.taxiEligible !== false);
     const nsoFlag = Boolean(e.nsoFlag);
-    const finalMins = nsoFlag
-      ? 0
-      : Math.max(0, Math.round(Number(e.finalMins != null ? e.finalMins : (Number(e.hours || e.decimalHours || 0) * 60)) || 0));
+
+    let rawMins = nsoFlag ? 0 : Math.max(0, Math.round(Number(e.rawMins) || 0));
+    let breakMins = nsoFlag ? 0 : Math.max(0, Math.round(Number(e.breakMins) || 0));
+    let requiredBreakMins = nsoFlag ? 0 : getRequiredBreakMins(rawMins);
+    let breakShortfallMins = nsoFlag ? 0 : Math.max(0, requiredBreakMins - breakMins);
+    let finalMins = 0;
+
+    if (!nsoFlag) {
+      if (rawMins > 0) {
+        const effectiveBreakMins = Math.max(breakMins, requiredBreakMins);
+        finalMins = Math.max(0, rawMins - effectiveBreakMins);
+      } else {
+        finalMins = Math.max(0, Math.round(Number(e.finalMins != null ? e.finalMins : (Number(e.hours || e.decimalHours || 0) * 60)) || 0));
+        rawMins = finalMins;
+        requiredBreakMins = getRequiredBreakMins(rawMins);
+        breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
+      }
+    }
+
     const decHours = nsoFlag ? 0 : round2(finalMins / 60);
     const outMins = parseTimeTokenToMins(e.timeOut);
     const inMins = parseTimeTokenToMins(e.timeIn);
@@ -790,6 +819,10 @@
       timeIn: formatTimeTokenHHMM(e.timeIn),
       timeOut: formatTimeTokenHHMM(e.timeOut),
       punchesText: String(e.punchesText || '').replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1'),
+      rawMins,
+      breakMins,
+      requiredBreakMins,
+      breakShortfallMins,
       finalMins,
       hours: decHours,
       decimalHours: decHours,
@@ -1058,10 +1091,13 @@
     }
 
     const firstShift = (entry.closedShifts && entry.closedShifts[0]) || (entry.rawEvents && entry.rawEvents[0]) || null;
-    const defaultIn = (firstShift && firstShift.inStr && firstShift.inStr !== 'NSI') ? firstShift.inStr : (entry.timeIn && entry.timeIn !== '-' ? entry.timeIn : '08:00');
-    const defaultOut = (firstShift && firstShift.outStr && firstShift.outStr !== 'NSO')
-      ? firstShift.outStr.replace('+1d', '')
-      : (entry.timeOut && entry.timeOut !== 'NSO' && entry.timeOut !== '-' ? entry.timeOut : '17:00');
+    const lastShift = (entry.closedShifts && entry.closedShifts[entry.closedShifts.length - 1]) || firstShift;
+    const defaultIn = (entry.timeIn && entry.timeIn !== '-' && entry.timeIn !== 'NSI')
+      ? entry.timeIn
+      : (firstShift && firstShift.inStr && firstShift.inStr !== 'NSI' ? firstShift.inStr : '08:00');
+    const defaultOut = (entry.timeOut && entry.timeOut !== 'NSO' && entry.timeOut !== '-')
+      ? entry.timeOut.replace('+1d', '')
+      : (lastShift && lastShift.outStr && lastShift.outStr !== 'NSO' ? lastShift.outStr.replace('+1d', '') : '17:00');
 
     const completedMins = (entry.closedShifts || []).reduce((sum, s) => sum + Math.max(0, s.outMins - s.inMins), 0);
     const quickAcceptBtn = entry.nsoFlag && completedMins > 0
@@ -1102,6 +1138,10 @@
               Void Day as NSO (0.00h)
             </label>
           </div>
+        </div>
+
+        <div class="text-[11px] text-slate-500 bg-[#F8FAFC] border border-slate-200 rounded px-2.5 py-1.5 mb-3">
+          Auto break rule applies to total day span: &lt;8h = 0m, 8h–10h = 30m, &gt;10h = 60m.
         </div>
 
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
@@ -1180,11 +1220,18 @@
         PayrollStore.showToast('Enter valid HH:MM clock-in and clock-out times.', 'warning');
         return;
       }
-      if (outM <= inM) outM += 1440;
-      const rawMins = outM - inM;
-      const finalMins = Math.max(0, rawMins - brkMins);
+      const isNextDay = outM <= inM;
+      if (isNextDay) outM += 1440;
+
+      // Step 1: Total day hours -> Step 2: Deduct break rules (<8h = 0m, 8h-10h = 30m, >10h = 60m)
+      const totalDayMins = outM - inM;
+      const requiredBreakMins = getRequiredBreakMins(totalDayMins);
+      const breakShortfallMins = Math.max(0, requiredBreakMins - brkMins);
+      const effectiveBreakMins = Math.max(brkMins, requiredBreakMins);
+      const finalMins = Math.max(0, totalDayMins - effectiveBreakMins);
       const decHrs = round2(finalMins / 60);
       const earnsTaxi = PayrollStore.isTaxiEligibleEmployee(emp) && finalMins > 0 && outM > 1080;
+      const outDisplayStr = isNextDay ? `${tOutStr}+1d` : tOutStr;
 
       const updated = PayrollStore.normalizeShiftEntry({
         id: entry.id || PayrollStore.generateId('shf'),
@@ -1196,13 +1243,13 @@
         dept: emp.dept,
         timeIn: tInStr,
         timeOut: tOutStr,
-        rawEvents: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: tOutStr }],
-        closedShifts: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: tOutStr }],
-        punchesText: `${tInStr}–${tOutStr}`,
-        rawMins,
+        rawEvents: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: outDisplayStr }],
+        closedShifts: [{ date: dateStr, type: 'SHIFT', inMins: inM, outMins: outM, inStr: tInStr, outStr: outDisplayStr }],
+        punchesText: `${tInStr}–${outDisplayStr}`,
+        rawMins: totalDayMins,
         breakMins: brkMins,
-        requiredBreakMins: 0,
-        breakShortfallMins: 0,
+        requiredBreakMins,
+        breakShortfallMins,
         partialMins: 0,
         finalMins,
         hours: decHrs,
