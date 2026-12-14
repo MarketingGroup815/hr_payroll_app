@@ -70,7 +70,10 @@
     setVal('empUifCode', '');
 
     const taxiChk = document.getElementById('empTaxiEligible');
-    if (taxiChk) taxiChk.checked = true;
+    if (taxiChk) {
+      taxiChk.disabled = false;
+      taxiChk.checked = true;
+    }
     const uifChk = document.getElementById('empUifExempt');
     if (uifChk) uifChk.checked = false;
 
@@ -106,7 +109,11 @@
     setVal('empUifCode', emp.uifNonContribReason || '');
 
     const taxiChk = document.getElementById('empTaxiEligible');
-    if (taxiChk) taxiChk.checked = emp.taxiEligible !== false;
+    if (taxiChk) {
+      const isMgr = PayrollStore.isManagerRole(emp);
+      taxiChk.disabled = isMgr;
+      taxiChk.checked = !isMgr && emp.taxiEligible !== false;
+    }
     const uifChk = document.getElementById('empUifExempt');
     if (uifChk) uifChk.checked = Boolean(emp.uifExempt);
 
@@ -137,7 +144,8 @@
     const bankAccount = (document.getElementById('empBankAccount')?.value || '').trim();
     const branchCode = (document.getElementById('empBranchCode')?.value || '').trim();
     const uifNonContribReason = document.getElementById('empUifCode')?.value || '';
-    const taxiEligible = Boolean(document.getElementById('empTaxiEligible')?.checked);
+    const isMgrRole = PayrollStore.isManagerRole({ dept, jobTitle });
+    const taxiEligible = isMgrRole ? false : Boolean(document.getElementById('empTaxiEligible')?.checked);
     const uifExempt = Boolean(document.getElementById('empUifExempt')?.checked);
 
     if (!fullName) {
@@ -286,7 +294,7 @@
           <td class="p-2 font-mono font-semibold text-slate-700">${PayrollStore.escapeHtml(emp.pilotNumber || '-')}</td>
           <td class="p-2">
             <div class="font-bold text-slate-900">${PayrollStore.escapeHtml(emp.fullName)}</div>
-            <div class="text-[10px] text-slate-500">${emp.taxiEligible ? 'Taxi Eligible' : 'No Taxi'}${emp.uifExempt ? ' &bull; UIF Exempt' : ''}</div>
+            <div class="text-[10px] text-slate-500">${PayrollStore.isTaxiEligibleEmployee(emp) ? 'Taxi Eligible' : (PayrollStore.isManagerRole(emp) ? 'No Taxi (Manager)' : 'No Taxi')}${emp.uifExempt ? ' &bull; UIF Exempt' : ''}</div>
           </td>
           <td class="p-2 font-mono text-slate-700">
             <div>${PayrollStore.escapeHtml(emp.idNumber || '-')}</div>
@@ -783,6 +791,22 @@
     document.getElementById('btnClearEmployeeForm')?.addEventListener('click', clearEmployeeForm);
     document.getElementById('staffSearchInput')?.addEventListener('input', renderStaffTable);
     document.getElementById('staffStatusFilter')?.addEventListener('change', renderStaffTable);
+
+    const syncManagerTaxiState = () => {
+      const deptVal = document.getElementById('empDept')?.value || '';
+      const titleVal = document.getElementById('empJobTitle')?.value || '';
+      const taxiChk = document.getElementById('empTaxiEligible');
+      if (!taxiChk) return;
+      const isMgr = PayrollStore.isManagerRole({ dept: deptVal, jobTitle: titleVal });
+      if (isMgr) {
+        taxiChk.checked = false;
+        taxiChk.disabled = true;
+      } else {
+        taxiChk.disabled = false;
+      }
+    };
+    document.getElementById('empDept')?.addEventListener('change', syncManagerTaxiState);
+    document.getElementById('empJobTitle')?.addEventListener('input', syncManagerTaxiState);
 
     // Uniform Form
     document.getElementById('uniForm')?.addEventListener('submit', evt => {
