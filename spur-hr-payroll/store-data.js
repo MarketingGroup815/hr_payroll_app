@@ -134,6 +134,67 @@
     return formatISODate(d);
   }
 
+  function countInclusiveDays(fromIso, toIso) {
+    const d1 = parseISODate(fromIso);
+    const d2 = parseISODate(toIso || fromIso);
+    if (!d1 || !d2) return 1;
+    const utc1 = Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate());
+    const utc2 = Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate());
+    const diffDays = Math.round(Math.abs(utc2 - utc1) / 86400000);
+    return diffDays + 1;
+  }
+
+  function normalizeLeaveRecord(raw) {
+    const lv = Object.assign({}, raw || {});
+    let start = String(lv.fromDate || lv.date || todayISO()).slice(0, 10);
+    let end = String(lv.toDate || lv.fromDate || lv.date || start).slice(0, 10);
+    if (end < start) {
+      const tmp = start;
+      start = end;
+      end = tmp;
+    }
+    const hours = Math.max(0, Math.round((Number(lv.hours) || 0) * 100) / 100);
+    const days = countInclusiveDays(start, end);
+    return Object.assign(lv, {
+      id: lv.id || generateId('lv'),
+      empId: String(lv.empId || ''),
+      leaveType: String(lv.leaveType || 'ANNUAL').toUpperCase(),
+      fromDate: start,
+      toDate: end,
+      date: start,
+      days,
+      hours,
+      notes: String(lv.notes || '').trim()
+    });
+  }
+
+  function getLeaveHoursForDate(leaveRecords, empId, targetDateIso) {
+    if (!Array.isArray(leaveRecords) || !empId || !targetDateIso) return 0;
+    let totalForDate = 0;
+
+    leaveRecords.forEach(rawLv => {
+      if (rawLv.empId !== empId) return;
+      const lv = normalizeLeaveRecord(rawLv);
+      if (lv.hours <= 0) return;
+      if (targetDateIso < lv.fromDate || targetDateIso > lv.toDate) return;
+
+      const totalDays = countInclusiveDays(lv.fromDate, lv.toDate);
+      if (totalDays <= 1) {
+        totalForDate += lv.hours;
+        return;
+      }
+
+      const dayOffset = countInclusiveDays(lv.fromDate, targetDateIso) - 1;
+      const totalHundredths = Math.round(lv.hours * 100);
+      const baseHundredths = Math.floor(totalHundredths / totalDays);
+      const remainder = totalHundredths % totalDays;
+      const sliceHundredths = baseHundredths + (dayOffset < remainder ? 1 : 0);
+      totalForDate += sliceHundredths / 100;
+    });
+
+    return Math.round(totalForDate * 100) / 100;
+  }
+
   function getMondayOfWeek(isoStr) {
     const d = parseISODate(isoStr) || new Date();
     const day = d.getDay();
@@ -336,7 +397,7 @@
       st.uniforms = Array.isArray(st.uniforms) ? st.uniforms : [];
       st.breakages = Array.isArray(st.breakages) ? st.breakages : [];
       st.loans = Array.isArray(st.loans) ? st.loans : [];
-      st.leaveRecords = Array.isArray(st.leaveRecords) ? st.leaveRecords : [];
+      st.leaveRecords = (Array.isArray(st.leaveRecords) ? st.leaveRecords : []).map(normalizeLeaveRecord);
       st.weeklyOverrides = st.weeklyOverrides && typeof st.weeklyOverrides === 'object' ? st.weeklyOverrides : {};
       st.monthlyOverrides = st.monthlyOverrides && typeof st.monthlyOverrides === 'object' ? st.monthlyOverrides : {};
     });
@@ -615,6 +676,9 @@
     parseISODate,
     formatISODate,
     addDaysISO,
+    countInclusiveDays,
+    normalizeLeaveRecord,
+    getLeaveHoursForDate,
     getMondayOfWeek,
     getSundayOfWeek,
     getWeeksForMonth,
