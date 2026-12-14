@@ -1,8 +1,8 @@
 /* ============================================================================
  * exports-payslips.js
  * SARS 2026/27 PAYE + Age Rebates, UIF / SDL Engine, BCEA Section 32 Printable
- * Payslips, openHR CSVs, Dept of Labour uFiling Bulk CSV, and Live-Formula
- * xlsx-js-style Excel Workbooks (BOH, FOH & General — No 48/52 Split)
+ * Payslips (Single-Page A4 Layout), openHR CSVs, Dept of Labour uFiling Bulk
+ * CSV, and Live-Formula xlsx-js-style Excel Workbooks (BOH, FOH & General)
  * ============================================================================ */
 
 (function (global) {
@@ -158,7 +158,6 @@
 
       if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate < monIso && ts.totalHours === 0) return;
       if (emp.status !== 'ACTIVE' && ts.totalHours === 0) return;
-      // Start-date guard: skip fixed-weekly staff before startDate if 0 hours worked
       if (emp.startDate && emp.startDate > sunIso && ts.totalHours === 0) return;
 
       const ov = overridesForWeek[emp.id] || {};
@@ -171,7 +170,6 @@
       let basePay = 0;
       let premiumPay = 0;
       if (emp.payType === 'WEEKLY_FIXED') {
-        // Fixed-rate weekly staff receive their flat weekly rate only (no hourly OT/Sunday multiplication)
         basePay = round2(emp.rate);
         premiumPay = 0;
       } else {
@@ -183,11 +181,9 @@
         );
       }
 
-      // Enforce staff taxiEligible flag & exclude all managers even on previously locked shifts
       const canGetTaxi = PayrollStore.isTaxiEligibleEmployee(emp);
       const effectiveTaxiTrips = canGetTaxi ? (Number(ts.taxiTrips) || 0) : 0;
       const taxiAmount = canGetTaxi ? round2(effectiveTaxiTrips * 10) : 0;
-      // Staff meals & bonuses are paid separately and excluded from Gross Pay, UIF, and payslips
       const taxableGross = round2(basePay + premiumPay + taxiAmount);
       const gross = round2(basePay + premiumPay + taxiAmount);
 
@@ -261,7 +257,6 @@
       const incentive = round2(ov.incentive || ov.bonus || 0);
       const otherDed = round2(ov.otherDed || 0);
 
-      // Staff meals & bonuses/incentives are paid separately and excluded from Gross Salary, PAYE, UIF, and payslips
       const gross = round2(basicSalary);
       const payeCalc = calculateMonthlyPAYE(gross, emp.idNumber, payDate);
       const paye = payeCalc.paye;
@@ -458,7 +453,6 @@
     const meta = PayrollStore.getActiveStoreMeta();
     const targetMonth = String(state.activePayrollMonth || PayrollStore.todayISO().slice(0, 7)).slice(0, 7);
 
-    // 1-to-1 Sunday-ending weeks attributed to targetMonth
     const monthWeeks = PayrollStore.getWeeksForMonth(targetMonth);
     const weeklyRuns = monthWeeks.map(wkMon => computeWeeklyPayroll(wkMon));
     const monthlyRun = computeMonthlyPayroll(targetMonth);
@@ -554,7 +548,6 @@
     const weeklyRuns = monthWeeks.map(wkMon => computeWeeklyPayroll(wkMon));
     const monthlyRun = computeMonthlyPayroll(targetMonth);
 
-    // Aggregate per employee across the month, grouped strictly into BOH, FOH, and General (no 48/52 split)
     const buckets = {
       BOH: new Map(),
       FOH: new Map(),
@@ -690,7 +683,6 @@
       { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }
     ];
 
-    // Style header & subtotal rows
     for (let c = 0; c < 12; c++) {
       const hdrRef = XLSX.utils.encode_cell({ r: 3, c });
       if (ws[hdrRef]) {
@@ -899,7 +891,7 @@
 
   /* --------------------------------------------------------------------------
    * 4. BCEA Section 32 Executive Printable / PDF Payslip Generator
-   *    (4-Column Earnings/Deductions — No YTD Columns & No Signature Blocks)
+   *    (Single-Page A4 Layout, 4-Column Tables, No YTD, No Signature Blocks)
    * -------------------------------------------------------------------------- */
   let activePayslipContext = { type: 'WEEKLY', singleEmpId: null };
 
@@ -948,12 +940,11 @@
     const rands = Math.floor(val);
     const cents = Math.round((val - rands) * 100);
     const randWords = numberToWordsInt(rands);
-    const randLabel = rands === 1 ? 'Rand' : 'Rand';
     if (cents > 0) {
       const centWords = numberToWordsInt(cents);
-      return `${randWords} ${randLabel} and ${centWords} ${cents === 1 ? 'Cent' : 'Cents'}`;
+      return `${randWords} Rand and ${centWords} ${cents === 1 ? 'Cent' : 'Cents'}`;
     }
-    return `${randWords} ${randLabel} Only`;
+    return `${randWords} Rand Only`;
   }
 
   function formatPayslipDate(isoStr) {
@@ -994,7 +985,6 @@
     const elapsedDays = Math.max(0, Math.floor((refDate - startDate) / msPerDay));
     const monthsEmployed = Math.max(0, elapsedDays / 30.4375);
 
-    // BCEA standard accrual: 1.25 days/month (15 days/yr for 5-day week) or 1.5 days/month (18 days/yr for 6-day week)
     const annualAccrued = round2(Math.min(18, monthsEmployed * 1.25));
     const sickEntitlement = monthsEmployed < 6 ? Math.max(1, Math.floor(monthsEmployed)) : 30.0;
     const familyEntitlement = monthsEmployed >= 4 ? 3.0 : 0.0;
@@ -1032,7 +1022,8 @@
     const legalName = meta.legalName || meta.name || 'Company Name';
     const branchName = meta.name || 'Branch';
     const showSubLegal = legalName.trim().toLowerCase() !== branchName.trim().toLowerCase();
-    const addressLine = meta.address || meta.location || 'South Africa';
+    const rawAddress = meta.address || meta.location || 'South Africa';
+    const addressLine = String(rawAddress).replace(/,([^\s])/g, ', $1');
     const contactLine = meta.contact || '';
 
     const regBadges = [];
@@ -1041,12 +1032,12 @@
     if (meta.payeRef) regBadges.push(`PAYE Ref: ${PayrollStore.escapeHtml(meta.payeRef)}`);
 
     const logoBlockHtml = meta.logoDataUrl
-      ? `<div class="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0 p-1">
-           <img src="${meta.logoDataUrl}" alt="${PayrollStore.escapeHtml(branchName)} Logo" class="max-w-full max-h-full object-contain" />
+      ? `<div class="ps-logo-img-wrap">
+           <img src="${meta.logoDataUrl}" alt="${PayrollStore.escapeHtml(branchName)} Logo" />
          </div>`
-      : `<div class="w-16 h-16 rounded-lg bg-[#1E3B56] text-white flex flex-col items-center justify-center shrink-0 shadow-2xs border border-[#14293D]">
-           <span class="text-base font-extrabold tracking-wider leading-none">${PayrollStore.escapeHtml((meta.code || 'HR').slice(0, 4))}</span>
-           <span class="text-[8px] uppercase tracking-widest text-slate-300 mt-1">PAYROLL</span>
+      : `<div class="ps-logo-mono">
+           <span style="font-size:14px;font-weight:800;letter-spacing:0.05em;line-height:1;">${PayrollStore.escapeHtml((meta.code || 'HR').slice(0, 4))}</span>
+           <span style="font-size:7px;text-transform:uppercase;letter-spacing:0.12em;color:#CBD5E1;margin-top:3px;">PAYROLL</span>
          </div>`;
 
     const periodLabel = isWeekly
@@ -1057,7 +1048,7 @@
       ? `${meta.code || 'PS'}-${String(item.periodEnd || '').replace(/-/g, '')}-${item.emp.pilotNumber || slipSeq}`
       : `${meta.code || 'PS'}-${String(item.monthStr || '').replace('-', '')}-${item.emp.pilotNumber || slipSeq}`;
 
-    // 4-Column Earnings Rows: [Description, Rate, Quantity / Hours, Current Period (ZAR)] — NO YTD Column
+    // 4-Column Earnings Rows: [Description, Rate, Quantity / Hours, Amount (ZAR)] — NO YTD Column
     const earningsRows = [];
     if (isWeekly) {
       if (item.emp.payType === 'WEEKLY_FIXED') {
@@ -1116,7 +1107,7 @@
       ]);
     }
 
-    // 4-Column Deductions Rows: [Description, Reference / Rate, Basis, Current Period (ZAR)] — NO YTD Column
+    // 4-Column Deductions Rows: [Description, Reference / Rate, Basis, Amount (ZAR)] — NO YTD Column
     const deductionRows = [];
     if (!isWeekly) {
       deductionRows.push([
@@ -1179,189 +1170,183 @@
 
     const leaveBal = calculateBceaLeaveBalances(item.emp, item.payDate, store);
     const sdlRowHtml = !isWeekly
-      ? `<div class="flex justify-between py-0.5">
-           <span class="text-slate-600">Skills Development Levy (SDL 1%):</span>
-           <span class="font-mono font-semibold text-slate-900">${PayrollStore.formatZar(item.sdlEmpr)}</span>
+      ? `<div style="display:flex;justify-content:space-between;padding-top:2px;">
+           <span style="color:#475569;">Skills Development Levy (SDL 1%):</span>
+           <span class="ps-mono" style="font-weight:600;color:#0F172A;">${PayrollStore.formatZar(item.sdlEmpr)}</span>
          </div>`
       : '';
 
     return `
-      <article class="payslip-card bg-white border border-slate-300 rounded-lg p-6 text-xs text-slate-800 shadow-xs">
-        <!-- HEADER BAND -->
-        <div class="flex flex-wrap justify-between items-start gap-4 border-b-2 border-[#1E3B56] pb-4 mb-4">
-          <div class="flex items-start gap-3.5 max-w-xl">
+      <article class="ps-card payslip-card">
+        <!-- HEADER BAND (FIXED SIDE-BY-SIDE GRID FOR PRINT) -->
+        <div class="ps-header">
+          <div class="ps-brand">
             ${logoBlockHtml}
-            <div class="space-y-0.5">
-              <div class="text-base font-extrabold text-[#1E3B56] tracking-tight leading-tight">${PayrollStore.escapeHtml(branchName)}</div>
-              ${showSubLegal ? `<div class="text-xs font-bold text-slate-700">${PayrollStore.escapeHtml(legalName)}</div>` : ''}
-              <div class="text-[11px] text-slate-600">${PayrollStore.escapeHtml(addressLine)}</div>
-              ${contactLine ? `<div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(contactLine)}</div>` : ''}
-              ${regBadges.length > 0 ? `<div class="text-[10px] font-mono text-slate-600 pt-0.5">${regBadges.join(' &nbsp;|&nbsp; ')}</div>` : ''}
+            <div style="min-width:0;">
+              <div class="ps-brand-name">${PayrollStore.escapeHtml(branchName)}</div>
+              ${showSubLegal ? `<div class="ps-brand-legal">${PayrollStore.escapeHtml(legalName)}</div>` : ''}
+              <div class="ps-brand-sub">${PayrollStore.escapeHtml(addressLine)}</div>
+              ${contactLine ? `<div class="ps-brand-sub">${PayrollStore.escapeHtml(contactLine)}</div>` : ''}
+              ${regBadges.length > 0 ? `<div class="ps-brand-reg">${regBadges.join(' &nbsp;|&nbsp; ')}</div>` : ''}
             </div>
           </div>
 
-          <div class="border border-[#B9CDE0] bg-[#F8FAFC] rounded-md px-3.5 py-2.5 min-w-[235px] text-[11px]">
-            <div class="text-xs font-extrabold uppercase tracking-wider text-[#1E3B56] border-b border-slate-200 pb-1 mb-1.5">
-              ${isWeekly ? 'Weekly Wage Payslip' : 'Monthly Salary Payslip'}
+          <div class="ps-meta-box">
+            <div class="ps-meta-title">${isWeekly ? 'Weekly Wage Payslip' : 'Monthly Salary Payslip'}</div>
+            <div class="ps-meta-row">
+              <span class="ps-meta-lbl">Pay Period:</span>
+              <span class="ps-meta-val">${PayrollStore.escapeHtml(periodLabel)}</span>
             </div>
-            <div class="flex justify-between gap-3 py-0.5">
-              <span class="text-slate-500 font-semibold">Pay Period:</span>
-              <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(periodLabel)}</span>
+            <div class="ps-meta-row">
+              <span class="ps-meta-lbl">Pay Date:</span>
+              <span class="ps-meta-val">${PayrollStore.escapeHtml(formatPayslipDate(item.payDate))}</span>
             </div>
-            <div class="flex justify-between gap-3 py-0.5">
-              <span class="text-slate-500 font-semibold">Pay Date:</span>
-              <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(formatPayslipDate(item.payDate))}</span>
-            </div>
-            <div class="flex justify-between gap-3 py-0.5">
-              <span class="text-slate-500 font-semibold">Payslip No:</span>
-              <span class="font-mono font-semibold text-slate-700">${PayrollStore.escapeHtml(slipNumber)}</span>
+            <div class="ps-meta-row">
+              <span class="ps-meta-lbl">Payslip No:</span>
+              <span class="ps-meta-val" style="color:#334155;">${PayrollStore.escapeHtml(slipNumber)}</span>
             </div>
           </div>
         </div>
 
-        <!-- EMPLOYEE DETAILS 2-COLUMN GRID -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 bg-[#F8FAFC] border border-slate-200 rounded-md px-4 py-3 mb-4 text-[11px]">
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">Employee Name:</span>
-            <span class="font-bold text-slate-900">${PayrollStore.escapeHtml(item.emp.fullName)}</span>
+        <!-- EMPLOYEE DETAILS (COMPACT 2-COLUMN GRID) -->
+        <div class="ps-emp-grid">
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">Employee Name:</span>
+            <span class="ps-emp-val" style="font-weight:700;">${PayrollStore.escapeHtml(item.emp.fullName)}</span>
           </div>
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">Pilot Employee #:</span>
-            <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(item.emp.pilotNumber || '-')}</span>
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">Pilot Employee #:</span>
+            <span class="ps-emp-val ps-mono" style="font-weight:700;">${PayrollStore.escapeHtml(item.emp.pilotNumber || '-')}</span>
           </div>
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">ID / Passport No:</span>
-            <span class="font-mono font-semibold text-slate-800">${PayrollStore.escapeHtml(item.emp.idNumber || '-')}</span>
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">ID / Passport No:</span>
+            <span class="ps-emp-val ps-mono">${PayrollStore.escapeHtml(item.emp.idNumber || '-')}</span>
           </div>
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">Department:</span>
-            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(item.emp.dept))}</span>
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">Department:</span>
+            <span class="ps-emp-val">${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(item.emp.dept))}</span>
           </div>
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">Job Title:</span>
-            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(item.emp.jobTitle || '-')}</span>
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">Job Title:</span>
+            <span class="ps-emp-val">${PayrollStore.escapeHtml(item.emp.jobTitle || '-')}</span>
           </div>
-          <div class="flex justify-between border-b border-slate-200/70 pb-1">
-            <span class="text-slate-500 font-semibold">Employment Date:</span>
-            <span class="font-mono text-slate-800">${PayrollStore.escapeHtml(formatPayslipDate(item.emp.startDate))}</span>
+          <div class="ps-emp-item">
+            <span class="ps-emp-lbl">Employment Date:</span>
+            <span class="ps-emp-val ps-mono">${PayrollStore.escapeHtml(formatPayslipDate(item.emp.startDate))}</span>
           </div>
-          <div class="flex justify-between pt-0.5">
-            <span class="text-slate-500 font-semibold">Bank Account (EFT):</span>
-            <span class="font-mono text-slate-800">${PayrollStore.escapeHtml(bankSummary)}</span>
+          <div class="ps-emp-item no-border">
+            <span class="ps-emp-lbl">Bank Account (EFT):</span>
+            <span class="ps-emp-val ps-mono">${PayrollStore.escapeHtml(bankSummary)}</span>
           </div>
-          <div class="flex justify-between pt-0.5">
-            <span class="text-slate-500 font-semibold">Pay Basis:</span>
-            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(formatPayBasisLabel(item.emp.payType))}</span>
+          <div class="ps-emp-item no-border">
+            <span class="ps-emp-lbl">Pay Basis:</span>
+            <span class="ps-emp-val">${PayrollStore.escapeHtml(formatPayBasisLabel(item.emp.payType))}</span>
           </div>
         </div>
 
         <!-- EARNINGS TABLE (4 COLUMNS — NO YTD) -->
-        <div class="border border-slate-300 rounded-md overflow-hidden mb-3.5">
-          <table class="w-full border-collapse text-[11px]">
+        <div class="ps-table-wrap">
+          <table class="ps-table">
             <thead>
-              <tr class="bg-[#1E3B56] text-white">
-                <th class="px-3 py-1.5 text-left font-bold tracking-wide">EARNINGS DESCRIPTION</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">RATE</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">QTY / HOURS</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-32">AMOUNT (ZAR)</th>
+              <tr style="background:#1E3B56;">
+                <th class="col-desc">EARNINGS DESCRIPTION</th>
+                <th class="col-rate">RATE</th>
+                <th class="col-qty">QTY / HOURS</th>
+                <th class="col-amt">AMOUNT (ZAR)</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-200">
+            <tbody>
               ${earningsRows.map(er => `
                 <tr>
-                  <td class="px-3 py-1.5 text-slate-800 font-medium">${PayrollStore.escapeHtml(er[0])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(er[1])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(er[2])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono font-semibold text-slate-900">${PayrollStore.escapeHtml(er[3])}</td>
+                  <td class="col-desc" style="color:#1E293B;font-weight:500;">${PayrollStore.escapeHtml(er[0])}</td>
+                  <td class="col-rate ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(er[1])}</td>
+                  <td class="col-qty ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(er[2])}</td>
+                  <td class="col-amt ps-mono" style="font-weight:600;color:#0F172A;">${PayrollStore.escapeHtml(er[3])}</td>
                 </tr>
               `).join('')}
             </tbody>
             <tfoot>
-              <tr class="bg-[#EDF3F8] border-t border-slate-300 font-bold text-slate-900">
-                <td colspan="3" class="px-3 py-1.5 uppercase tracking-wide">GROSS REMUNERATION</td>
-                <td class="px-3 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.gross)}</td>
+              <tr style="background:#EDF3F8;color:#0F172A;">
+                <td colspan="3" class="col-desc" style="text-transform:uppercase;letter-spacing:0.03em;">GROSS REMUNERATION</td>
+                <td class="col-amt ps-mono">${PayrollStore.formatZar(item.gross)}</td>
               </tr>
             </tfoot>
           </table>
         </div>
 
         <!-- DEDUCTIONS TABLE (4 COLUMNS — NO YTD) -->
-        <div class="border border-slate-300 rounded-md overflow-hidden mb-4">
-          <table class="w-full border-collapse text-[11px]">
+        <div class="ps-table-wrap">
+          <table class="ps-table">
             <thead>
-              <tr class="bg-[#3D5973] text-white">
-                <th class="px-3 py-1.5 text-left font-bold tracking-wide">DEDUCTIONS DESCRIPTION</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-36">REFERENCE</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">BASIS</th>
-                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-32">AMOUNT (ZAR)</th>
+              <tr style="background:#3D5973;">
+                <th class="col-desc">DEDUCTIONS DESCRIPTION</th>
+                <th class="col-rate">REFERENCE</th>
+                <th class="col-qty">BASIS</th>
+                <th class="col-amt">AMOUNT (ZAR)</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-200">
+            <tbody>
               ${deductionRows.map(dr => `
                 <tr>
-                  <td class="px-3 py-1.5 text-slate-800 font-medium">${PayrollStore.escapeHtml(dr[0])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(dr[1])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(dr[2])}</td>
-                  <td class="px-3 py-1.5 text-right font-mono font-semibold text-[#7F2D2D]">${PayrollStore.escapeHtml(dr[3])}</td>
+                  <td class="col-desc" style="color:#1E293B;font-weight:500;">${PayrollStore.escapeHtml(dr[0])}</td>
+                  <td class="col-rate ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(dr[1])}</td>
+                  <td class="col-qty ps-mono" style="color:#475569;">${PayrollStore.escapeHtml(dr[2])}</td>
+                  <td class="col-amt ps-mono" style="font-weight:600;color:#7F2D2D;">${PayrollStore.escapeHtml(dr[3])}</td>
                 </tr>
               `).join('')}
             </tbody>
             <tfoot>
-              <tr class="bg-[#FBEAEA]/70 border-t border-slate-300 font-bold text-[#7F2D2D]">
-                <td colspan="3" class="px-3 py-1.5 uppercase tracking-wide">TOTAL DEDUCTIONS</td>
-                <td class="px-3 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.totalDeductions)}</td>
+              <tr style="background:#FDF2F2;color:#7F2D2D;">
+                <td colspan="3" class="col-desc" style="text-transform:uppercase;letter-spacing:0.03em;">TOTAL DEDUCTIONS</td>
+                <td class="col-amt ps-mono">${PayrollStore.formatZar(item.totalDeductions)}</td>
               </tr>
             </tfoot>
           </table>
         </div>
 
-        <!-- STATUTORY EMPLOYER CONTRIBUTIONS & BCEA LEAVE BALANCES -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 text-[11px]">
-          <div class="border border-slate-200 bg-[#F8FAFC] rounded-md px-3.5 py-2.5">
-            <div class="font-bold text-[#1E3B56] uppercase tracking-wide text-[10px] border-b border-slate-200 pb-1 mb-1.5">
-              Employer Statutory Contributions (Non-Deductible)
-            </div>
-            <div class="flex justify-between py-0.5">
-              <span class="text-slate-600">Employer UIF Contribution (1%):</span>
-              <span class="font-mono font-semibold text-slate-900">${PayrollStore.formatZar(item.uifEmpr)}</span>
+        <!-- STATUTORY EMPLOYER CONTRIBUTIONS & BCEA LEAVE BALANCES (SIDE-BY-SIDE) -->
+        <div class="ps-mid-grid">
+          <div class="ps-box">
+            <div class="ps-box-title">Employer Statutory Contributions (Non-Deductible)</div>
+            <div style="display:flex;justify-content:space-between;padding:2px 0;">
+              <span style="color:#475569;">Employer UIF Contribution (1%):</span>
+              <span class="ps-mono" style="font-weight:600;color:#0F172A;">${PayrollStore.formatZar(item.uifEmpr)}</span>
             </div>
             ${sdlRowHtml}
           </div>
 
-          <div class="border border-slate-200 bg-[#F8FAFC] rounded-md px-3.5 py-2.5">
-            <div class="font-bold text-[#1E3B56] uppercase tracking-wide text-[10px] border-b border-slate-200 pb-1 mb-1.5">
-              BCEA Leave Balances (Days Remaining)
-            </div>
-            <div class="grid grid-cols-3 gap-2 text-center pt-0.5">
-              <div class="bg-white border border-slate-200 rounded py-1">
-                <div class="text-[10px] text-slate-500">Annual</div>
-                <div class="font-mono font-bold text-slate-900">${leaveBal.annualRemaining.toFixed(2)}</div>
+          <div class="ps-box">
+            <div class="ps-box-title">BCEA Leave Balances (Days Remaining)</div>
+            <div class="ps-leave-grid">
+              <div class="ps-leave-cell">
+                <div style="font-size:9.5px;color:#64748B;">Annual</div>
+                <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.annualRemaining.toFixed(2)}</div>
               </div>
-              <div class="bg-white border border-slate-200 rounded py-1">
-                <div class="text-[10px] text-slate-500">Sick</div>
-                <div class="font-mono font-bold text-slate-900">${leaveBal.sickRemaining.toFixed(2)}</div>
+              <div class="ps-leave-cell">
+                <div style="font-size:9.5px;color:#64748B;">Sick</div>
+                <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.sickRemaining.toFixed(2)}</div>
               </div>
-              <div class="bg-white border border-slate-200 rounded py-1">
-                <div class="text-[10px] text-slate-500">Family</div>
-                <div class="font-mono font-bold text-slate-900">${leaveBal.familyRemaining.toFixed(2)}</div>
+              <div class="ps-leave-cell">
+                <div style="font-size:9.5px;color:#64748B;">Family</div>
+                <div class="ps-mono" style="font-weight:700;color:#0F172A;">${leaveBal.familyRemaining.toFixed(2)}</div>
               </div>
             </div>
           </div>
         </div>
 
         <!-- HIGHLIGHTED NET PAYOUT CARD (NO SIGNATURES) -->
-        <div class="bg-[#E5F3EC] border-2 border-[#2E7D5B] rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="ps-net-box">
           <div>
-            <div class="text-[10px] font-bold uppercase tracking-wider text-[#1E523A]">Net Payout via EFT</div>
-            <div class="text-[11px] font-semibold text-slate-800 mt-0.5">${PayrollStore.escapeHtml(formatZarInWords(item.netPay))}</div>
+            <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">Net Payout via EFT</div>
+            <div style="font-size:10.5px;font-weight:600;color:#1E293B;margin-top:2px;">${PayrollStore.escapeHtml(formatZarInWords(item.netPay))}</div>
           </div>
-          <div class="text-right">
-            <div class="text-[10px] font-bold uppercase tracking-wider text-[#1E523A]">NET PAYOUT</div>
-            <div class="text-lg font-extrabold font-mono text-[#1E523A] leading-tight">${PayrollStore.formatZar(item.netPay)}</div>
+          <div style="text-align:right;flex-shrink:0;">
+            <div style="font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1E523A;">NET PAYOUT</div>
+            <div class="ps-mono" style="font-size:17px;font-weight:800;color:#1E523A;line-height:1.15;">${PayrollStore.formatZar(item.netPay)}</div>
           </div>
         </div>
 
-        <div class="mt-2.5 text-center text-[10px] text-slate-400">
+        <div class="ps-footer-note">
           Issued in accordance with Section 32 of the Basic Conditions of Employment Act (Act 75 of 1997). Computer-generated payslip.
         </div>
       </article>
