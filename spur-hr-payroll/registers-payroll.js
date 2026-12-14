@@ -371,12 +371,111 @@
     });
   }
 
+  function updateLeaveSplitPreview() {
+    const previewEl = document.getElementById('leaveSplitPreview');
+    const fromInp = document.getElementById('leaveFromDate');
+    const toInp = document.getElementById('leaveToDate');
+    const hrsInp = document.getElementById('leaveHours');
+    if (!previewEl || !fromInp || !toInp || !hrsInp) return;
+
+    const fromVal = fromInp.value;
+    const toVal = toInp.value || fromVal;
+    const totalHrs = round2(parseFloat(hrsInp.value) || 0);
+
+    if (!fromVal || totalHrs <= 0) {
+      previewEl.textContent = 'Select From & To dates and total paid hours to preview the daily split.';
+      previewEl.className = 'text-[11px] text-slate-600 bg-[#F8FAFC] border border-[#E2E8F0] rounded px-2.5 py-1.5';
+      return;
+    }
+
+    if (toVal < fromVal) {
+      previewEl.textContent = 'To Date cannot be earlier than From Date.';
+      previewEl.className = 'text-[11px] font-semibold text-[#7F2D2D] bg-[#FBEAEA] border border-[#E7BDBD] rounded px-2.5 py-1.5';
+      return;
+    }
+
+    const days = PayrollStore.countInclusiveDays(fromVal, toVal);
+    const avgPerDay = round2(totalHrs / days);
+
+    if (avgPerDay > 9) {
+      previewEl.textContent = `Split: ${days} day(s) × ${avgPerDay.toFixed(2)}h/day = ${totalHrs.toFixed(2)}h total (Notice: >9.00h/day — check To Date if multi-day leave).`;
+      previewEl.className = 'text-[11px] font-semibold text-[#73511B] bg-[#FBF3E4] border border-[#EAD6B3] rounded px-2.5 py-1.5';
+    } else {
+      previewEl.textContent = `Split: ${days} day(s) × ${avgPerDay.toFixed(2)}h/day = ${totalHrs.toFixed(2)}h total (paid at 1.0x ordinary rate).`;
+      previewEl.className = 'text-[11px] font-semibold text-[#1E523A] bg-[#E5F3EC] border border-[#BFE0CF] rounded px-2.5 py-1.5';
+    }
+  }
+
+  function clearLeaveForm() {
+    const today = PayrollStore.todayISO();
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    };
+    setVal('leaveEditId', '');
+    setVal('leaveType', 'ANNUAL');
+    setVal('leaveFromDate', today);
+    setVal('leaveToDate', today);
+    setVal('leaveHours', '8');
+    setVal('leaveNotes', '');
+
+    const toInp = document.getElementById('leaveToDate');
+    if (toInp) toInp.min = today;
+
+    const btn = document.getElementById('btnSaveLeave');
+    if (btn) btn.textContent = 'Log Paid Leave';
+
+    const cancelBtn = document.getElementById('btnCancelEditLeave');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+
+    updateLeaveSplitPreview();
+  }
+
+  function populateLeaveFormForEdit(leaveId) {
+    const store = PayrollStore.getActiveStore();
+    const rawLv = (store.leaveRecords || []).find(x => x.id === leaveId);
+    if (!rawLv) return;
+    const lv = PayrollStore.normalizeLeaveRecord(rawLv);
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val == null ? '' : val;
+    };
+
+    setVal('leaveEditId', lv.id);
+    setVal('leaveEmpSelect', lv.empId);
+    setVal('leaveType', lv.leaveType);
+    setVal('leaveFromDate', lv.fromDate);
+    setVal('leaveToDate', lv.toDate);
+    setVal('leaveHours', lv.hours);
+    setVal('leaveNotes', lv.notes);
+
+    const toInp = document.getElementById('leaveToDate');
+    if (toInp) toInp.min = lv.fromDate;
+
+    const btn = document.getElementById('btnSaveLeave');
+    if (btn) btn.textContent = 'Update Leave';
+
+    const cancelBtn = document.getElementById('btnCancelEditLeave');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+    updateLeaveSplitPreview();
+    document.getElementById('leaveForm')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   function setDefaultRegisterDates() {
     const today = PayrollStore.todayISO();
-    ['uniIssueDate', 'brkDate', 'loanDate', 'leaveDate'].forEach(id => {
+    ['uniIssueDate', 'brkDate', 'loanDate', 'leaveFromDate', 'leaveToDate'].forEach(id => {
       const el = document.getElementById(id);
       if (el && !el.value) el.value = today;
     });
+    const fromEl = document.getElementById('leaveFromDate');
+    const toEl = document.getElementById('leaveToDate');
+    if (fromEl && toEl && fromEl.value) {
+      toEl.min = fromEl.value;
+      if (!toEl.value || toEl.value < fromEl.value) toEl.value = fromEl.value;
+    }
+    updateLeaveSplitPreview();
   }
 
   function renderRegisters() {
@@ -485,24 +584,42 @@
     // 4. Paid Leave Log
     const leaveBody = document.getElementById('leaveTableBody');
     if (leaveBody) {
-      const list = store.leaveRecords || [];
+      const list = (store.leaveRecords || []).map(PayrollStore.normalizeLeaveRecord);
       leaveBody.innerHTML = list.length === 0
         ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No paid leave entries logged.</td></tr>'
-        : list.map(lv => `
-            <tr>
-              <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(lv.empId))}</td>
-              <td class="p-1.5"><span class="px-1.5 py-0.5 rounded bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">${PayrollStore.escapeHtml(lv.leaveType)}</span></td>
-              <td class="p-1.5 font-mono text-slate-600">${PayrollStore.escapeHtml(lv.date)}</td>
-              <td class="p-1.5 text-right font-mono font-semibold">${Number(lv.hours || 0).toFixed(2)}h</td>
-              <td class="p-1.5 text-slate-600">${PayrollStore.escapeHtml(lv.notes || '-')}</td>
-              <td class="p-1.5"><button type="button" data-del-leave="${lv.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button></td>
-            </tr>
-          `).join('');
+        : list.map(lv => {
+            const days = PayrollStore.countInclusiveDays(lv.fromDate, lv.toDate);
+            const perDay = round2(lv.hours / days);
+            const rangeHtml = lv.fromDate === lv.toDate
+              ? `<div>${PayrollStore.escapeHtml(lv.fromDate)}</div><div class="text-[10px] text-slate-500">1 day &bull; ${perDay.toFixed(2)}h/d</div>`
+              : `<div>${PayrollStore.escapeHtml(lv.fromDate)} &rarr; ${PayrollStore.escapeHtml(lv.toDate)}</div><div class="text-[10px] text-slate-500">${days} days &bull; ${perDay.toFixed(2)}h/d</div>`;
+
+            return `
+              <tr>
+                <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(lv.empId))}</td>
+                <td class="p-1.5"><span class="px-1.5 py-0.5 rounded bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">${PayrollStore.escapeHtml(lv.leaveType)}</span></td>
+                <td class="p-1.5 font-mono text-slate-700">${rangeHtml}</td>
+                <td class="p-1.5 text-right font-mono font-semibold">${Number(lv.hours || 0).toFixed(2)}h</td>
+                <td class="p-1.5 text-slate-600">${PayrollStore.escapeHtml(lv.notes || '-')}</td>
+                <td class="p-1.5 whitespace-nowrap space-x-2">
+                  <button type="button" data-edit-leave="${lv.id}" class="text-[#1E3B56] hover:underline font-semibold">Edit</button>
+                  <button type="button" data-del-leave="${lv.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button>
+                </td>
+              </tr>
+            `;
+          }).join('');
+
+      leaveBody.querySelectorAll('[data-edit-leave]').forEach(btn => {
+        btn.addEventListener('click', () => populateLeaveFormForEdit(btn.getAttribute('data-edit-leave')));
+      });
 
       leaveBody.querySelectorAll('[data-del-leave]').forEach(btn => {
         btn.addEventListener('click', () => {
           const id = btn.getAttribute('data-del-leave');
           store.leaveRecords = (store.leaveRecords || []).filter(x => x.id !== id);
+          if (document.getElementById('leaveEditId')?.value === id) {
+            clearLeaveForm();
+          }
           PayrollStore.saveState();
           PayrollStore.showToast('Removed paid leave entry.', 'info');
         });
@@ -907,39 +1024,81 @@
       PayrollStore.showToast('Added staff loan/advance schedule.', 'success');
     });
 
-    // Paid Leave Form
+    // Paid Leave From / To Date Live Sync & Form
+    document.getElementById('leaveFromDate')?.addEventListener('change', e => {
+      const fromVal = e.target.value;
+      const toInp = document.getElementById('leaveToDate');
+      if (toInp && fromVal) {
+        toInp.min = fromVal;
+        if (!toInp.value || toInp.value < fromVal) {
+          toInp.value = fromVal;
+        }
+      }
+      updateLeaveSplitPreview();
+    });
+    document.getElementById('leaveToDate')?.addEventListener('change', updateLeaveSplitPreview);
+    document.getElementById('leaveHours')?.addEventListener('input', updateLeaveSplitPreview);
+    document.getElementById('btnCancelEditLeave')?.addEventListener('click', clearLeaveForm);
+
     document.getElementById('leaveForm')?.addEventListener('submit', evt => {
       evt.preventDefault();
       const store = PayrollStore.getActiveStore();
+      if (!Array.isArray(store.leaveRecords)) store.leaveRecords = [];
+
+      const editId = (document.getElementById('leaveEditId')?.value || '').trim();
       const empId = document.getElementById('leaveEmpSelect')?.value;
       const leaveType = document.getElementById('leaveType')?.value || 'ANNUAL';
-      const date = document.getElementById('leaveDate')?.value || PayrollStore.todayISO();
+      const fromDate = document.getElementById('leaveFromDate')?.value || PayrollStore.todayISO();
+      const toDate = document.getElementById('leaveToDate')?.value || fromDate;
       const hours = round2(parseFloat(document.getElementById('leaveHours')?.value) || 0);
       const notes = (document.getElementById('leaveNotes')?.value || '').trim();
 
-      if (!empId || !date || hours <= 0) {
-        PayrollStore.showToast('Select a staff member, leave date, and paid hours.', 'warning');
+      if (!empId || !fromDate || !toDate || hours <= 0) {
+        PayrollStore.showToast('Select a staff member, From/To dates, and paid hours.', 'warning');
         return;
       }
-      store.leaveRecords.push({
-        id: PayrollStore.generateId('lv'),
+      if (toDate < fromDate) {
+        PayrollStore.showToast('To Date cannot be earlier than From Date.', 'warning');
+        return;
+      }
+
+      const normalized = PayrollStore.normalizeLeaveRecord({
+        id: editId || PayrollStore.generateId('lv'),
         empId,
         leaveType,
-        date,
+        fromDate,
+        toDate,
+        date: fromDate,
         hours,
         notes
       });
-      evt.target.reset();
-      document.getElementById('leaveHours').value = '8';
-      setDefaultRegisterDates();
+
+      if (editId) {
+        const idx = store.leaveRecords.findIndex(x => x.id === editId);
+        if (idx >= 0) {
+          store.leaveRecords[idx] = normalized;
+        } else {
+          store.leaveRecords.push(normalized);
+        }
+      } else {
+        store.leaveRecords.push(normalized);
+      }
+
+      const days = PayrollStore.countInclusiveDays(fromDate, toDate);
+      const perDay = round2(hours / days);
+      clearLeaveForm();
       PayrollStore.saveState();
-      PayrollStore.showToast(`Logged ${hours.toFixed(2)}h ${leaveType} leave.`, 'success');
+      PayrollStore.showToast(
+        `${editId ? 'Updated' : 'Logged'} ${hours.toFixed(2)}h ${leaveType} leave across ${days} day(s) (${perDay.toFixed(2)}h/day).`,
+        'success'
+      );
     });
 
     window.addEventListener('stateChanged', refreshAllRegistersAndPayroll);
     window.addEventListener('dayLocked', refreshAllRegistersAndPayroll);
 
     refreshAllRegistersAndPayroll();
+    updateLeaveSplitPreview();
   }
 
   global.RegistersPayroll = {
