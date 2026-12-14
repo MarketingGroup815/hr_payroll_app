@@ -183,9 +183,10 @@
         );
       }
 
-      // Enforce staff taxiEligible flag even on previously locked shifts
-      const effectiveTaxiTrips = emp.taxiEligible !== false ? (Number(ts.taxiTrips) || 0) : 0;
-      const taxiAmount = emp.taxiEligible !== false ? round2(effectiveTaxiTrips * 10) : 0;
+      // Enforce staff taxiEligible flag & exclude all managers even on previously locked shifts
+      const canGetTaxi = PayrollStore.isTaxiEligibleEmployee(emp);
+      const effectiveTaxiTrips = canGetTaxi ? (Number(ts.taxiTrips) || 0) : 0;
+      const taxiAmount = canGetTaxi ? round2(effectiveTaxiTrips * 10) : 0;
       // Staff meals & bonuses are paid separately and excluded from Gross Pay, UIF, and payslips
       const taxableGross = round2(basePay + premiumPay + taxiAmount);
       const gross = round2(basePay + premiumPay + taxiAmount);
