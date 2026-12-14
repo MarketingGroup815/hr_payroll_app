@@ -537,23 +537,22 @@
       (acc, r) => {
         acc.basePay = round2(acc.basePay + r.basePay);
         acc.premiumPay = round2(acc.premiumPay + r.premiumPay);
-        acc.taxiAndMeal = round2(acc.taxiAndMeal + r.taxiAmount + r.mealAllowance);
+        acc.nightShiftAllowance = round2(acc.nightShiftAllowance + r.taxiAmount);
         acc.bonus = round2(acc.bonus + r.bonus);
         acc.gross = round2(acc.gross + r.gross);
         acc.uifEmp = round2(acc.uifEmp + r.uifEmp);
+        acc.taxiDed = round2(acc.taxiDed + (r.taxiDed !== undefined ? r.taxiDed : r.taxiAmount));
         acc.brkUni = round2(acc.brkUni + r.breakageDed + r.uniformDed);
         acc.loan = round2(acc.loan + r.loanDed);
         acc.otherDed = round2(acc.otherDed + r.otherDed);
         acc.totalDeductions = round2(acc.totalDeductions + r.totalDeductions);
         acc.netPay = round2(acc.netPay + r.netPay);
-        acc.cash10 = round2(acc.cash10 + r.cash10);
-        acc.bank90 = round2(acc.bank90 + r.bank90);
         return acc;
       },
       {
-        basePay: 0, premiumPay: 0, taxiAndMeal: 0, bonus: 0, gross: 0,
-        uifEmp: 0, brkUni: 0, loan: 0, otherDed: 0, totalDeductions: 0,
-        netPay: 0, cash10: 0, bank90: 0
+        basePay: 0, premiumPay: 0, nightShiftAllowance: 0, bonus: 0, gross: 0,
+        uifEmp: 0, taxiDed: 0, brkUni: 0, loan: 0, otherDed: 0, totalDeductions: 0,
+        netPay: 0
       }
     );
 
@@ -565,20 +564,19 @@
     setTxt('wkKpiUif', PayrollStore.formatZar(wkTotals.uifEmp));
     setTxt('wkKpiDed', PayrollStore.formatZar(wkTotals.totalDeductions));
     setTxt('wkKpiNet', PayrollStore.formatZar(wkTotals.netPay));
-    setTxt('wkKpiCash10', PayrollStore.formatZar(wkTotals.cash10));
-    setTxt('wkKpiBank90', PayrollStore.formatZar(wkTotals.bank90));
 
     const wkBody = document.getElementById('weeklyPayrollBody');
     const wkFoot = document.getElementById('weeklyPayrollFoot');
     if (wkBody && wkFoot) {
       if (wkRun.rows.length === 0) {
-        wkBody.innerHTML = '<tr><td colspan="13" class="p-6 text-center text-slate-400">No weekly hourly or fixed-wage employees found for this week.</td></tr>';
+        wkBody.innerHTML = '<tr><td colspan="14" class="p-6 text-center text-slate-400">No weekly hourly or fixed-wage employees found for this week.</td></tr>';
         wkFoot.innerHTML = '';
       } else {
         wkBody.innerHTML = wkRun.rows.map(r => {
           const rateLabel = r.emp.payType === 'WEEKLY_FIXED'
             ? `${PayrollStore.formatZar(r.emp.rate)}/wk`
             : `${PayrollStore.formatZar(r.emp.rate)}/h`;
+          const taxiDedAmt = r.taxiDed !== undefined ? r.taxiDed : r.taxiAmount;
           const brkUniAmt = round2(r.breakageDed + r.uniformDed);
           const brkUniTitle = [r.breakageNote, r.uniformNote].filter(Boolean).join(' | ');
           const carryNote = r.breakageCarryForward > 0
@@ -594,12 +592,13 @@
               <td class="p-2 text-right font-mono text-slate-600">${rateLabel}</td>
               <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.basePay)}</td>
               <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.premiumPay)}</td>
-              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(round2(r.taxiAmount + r.mealAllowance))}</td>
+              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.taxiAmount)}</td>
               <td class="p-2 text-right">
                 <input type="number" step="0.01" min="0" data-wk-ov="bonus" data-emp-id="${r.emp.id}" value="${r.bonus || ''}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
               </td>
               <td class="p-2 text-right font-mono font-bold text-slate-900">${PayrollStore.formatZar(r.gross)}</td>
               <td class="p-2 text-right font-mono text-slate-700">${PayrollStore.formatZar(r.uifEmp)}</td>
+              <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(taxiDedAmt)}</td>
               <td class="p-2 text-right font-mono text-[#7F2D2D]" title="${PayrollStore.escapeHtml(brkUniTitle)}">
                 ${PayrollStore.formatZar(brkUniAmt)}
                 ${carryNote}
@@ -621,10 +620,11 @@
             <td colspan="2" class="p-2 text-slate-800">WEEKLY TOTALS (${wkRun.rows.length} Staff)</td>
             <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.basePay)}</td>
             <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.premiumPay)}</td>
-            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.taxiAndMeal)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.nightShiftAllowance)}</td>
             <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.bonus)}</td>
             <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.gross)}</td>
             <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.uifEmp)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.taxiDed)}</td>
             <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.brkUni)}</td>
             <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.loan)}</td>
             <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.otherDed)}</td>
