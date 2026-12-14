@@ -186,10 +186,11 @@
       // Enforce staff taxiEligible flag even on previously locked shifts
       const effectiveTaxiTrips = emp.taxiEligible !== false ? (Number(ts.taxiTrips) || 0) : 0;
       const taxiAmount = emp.taxiEligible !== false ? round2(effectiveTaxiTrips * 10) : 0;
-      const taxableGross = round2(basePay + premiumPay + mealAllowance + bonus);
-      const gross = round2(taxableGross + taxiAmount);
+      // Staff meals & bonuses are paid separately and excluded from Gross Pay, UIF, and payslips
+      const taxableGross = round2(basePay + premiumPay + taxiAmount);
+      const gross = round2(basePay + premiumPay + taxiAmount);
 
-      const uifBase = emp.uifExempt ? 0 : Math.min(taxableGross, UIF_WEEKLY_CEILING);
+      const uifBase = emp.uifExempt ? 0 : Math.min(gross, UIF_WEEKLY_CEILING);
       const uifEmp = round2(uifBase * 0.01);
       const uifEmpr = round2(uifBase * 0.01);
 
@@ -261,7 +262,8 @@
       const incentive = round2(ov.incentive || ov.bonus || 0);
       const otherDed = round2(ov.otherDed || 0);
 
-      const gross = round2(basicSalary + mealAllowance + incentive);
+      // Staff meals & bonuses/incentives are paid separately and excluded from Gross Salary, PAYE, UIF, and payslips
+      const gross = round2(basicSalary);
       const payeCalc = calculateMonthlyPAYE(gross, emp.idNumber, payDate);
       const paye = payeCalc.paye;
 
@@ -508,7 +510,7 @@
           if (wRow) {
             foundInMonth = true;
             aggHrs = round2(aggHrs + wRow.hours.totalHours);
-            aggRemun = round2(aggRemun + wRow.taxableGross);
+            aggRemun = round2(aggRemun + wRow.gross);
             aggUifTotal = round2(aggUifTotal + wRow.uifEmp + wRow.uifEmpr);
           }
         });
@@ -812,7 +814,7 @@
         r.taxiAmount,
         r.mealAllowance,
         r.bonus,
-        { f: `ROUND(SUM(D${rn}:H${rn}),2)` },
+        { f: `ROUND(SUM(D${rn}:F${rn}),2)` },
         r.uifEmp,
         r.uniformDed,
         r.loanDed,
@@ -862,7 +864,7 @@
         r.basicSalary,
         r.mealAllowance,
         r.incentive,
-        { f: `ROUND(SUM(D${rn}:F${rn}),2)` },
+        { f: `ROUND(D${rn},2)` },
         r.paye,
         r.uifEmp,
         r.uniformDed,
@@ -910,14 +912,10 @@
           ['Overtime (1.5x)', `${item.hours.otHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.otHours * item.emp.rate * 1.5))],
           ['Sunday Pay (1.5x)', `${item.hours.sunHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.sunHours * item.emp.rate * 1.5))],
           ['Public Holiday (2.0x)', `${item.hours.phHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.phHours * item.emp.rate * 2.0))],
-          ['Night Shift Taxi Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)],
-          ['Staff Meal Allowance', '-', PayrollStore.formatZar(item.mealAllowance)],
-          ['Performance Bonus', '-', PayrollStore.formatZar(item.bonus)]
+          ['Night Shift Taxi Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)]
         ]
       : [
-          ['Basic Monthly Salary', `${item.hours.totalHours.toFixed(2)} POS hrs`, PayrollStore.formatZar(item.basicSalary)],
-          ['Monthly Meal Allowance', '-', PayrollStore.formatZar(item.mealAllowance)],
-          ['Monthly Incentive / Bonus', '-', PayrollStore.formatZar(item.incentive)]
+          ['Basic Monthly Salary', `${item.hours.totalHours.toFixed(2)} POS hrs`, PayrollStore.formatZar(item.basicSalary)]
         ];
 
     const deductionRows = [];
