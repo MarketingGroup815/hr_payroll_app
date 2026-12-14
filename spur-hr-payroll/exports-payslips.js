@@ -10,13 +10,13 @@
 
   // SARS 2026/27 Tax Year Constants
   const SARS_2026_27_BRACKETS = [
-    { limit: 237100, base: 0, rate: 0.18, excessOver: 0 },
-    { limit: 370500, base: 42678, rate: 0.26, excessOver: 237100 },
-    { limit: 512800, base: 77362, rate: 0.31, excessOver: 370500 },
-    { limit: 673000, base: 121475, rate: 0.36, excessOver: 512800 },
-    { limit: 857900, base: 179147, rate: 0.39, excessOver: 673000 },
-    { limit: 1817000, base: 251258, rate: 0.41, excessOver: 857900 },
-    { limit: Infinity, base: 644489, rate: 0.45, excessOver: 1817000 }
+    { limit: 245100, base: 0, rate: 0.18, excessOver: 0 },
+    { limit: 383100, base: 44118, rate: 0.26, excessOver: 245100 },
+    { limit: 530200, base: 79998, rate: 0.31, excessOver: 383100 },
+    { limit: 695800, base: 125599, rate: 0.36, excessOver: 530200 },
+    { limit: 887000, base: 185215, rate: 0.39, excessOver: 695800 },
+    { limit: 1878600, base: 259783, rate: 0.41, excessOver: 887000 },
+    { limit: Infinity, base: 666339, rate: 0.45, excessOver: 1878600 }
   ];
 
   const PRIMARY_REBATE = 17820;   // < 65 years (R8,250/mo threshold)
@@ -152,7 +152,10 @@
     (store.employees || []).forEach(emp => {
       if (emp.payType === 'MONTHLY_SALARY') return;
 
-      const ts = HoursRules.calculateEmployeeWeek(emp, monIso, store);
+      const ts = (global.HoursRules && typeof global.HoursRules.calculateEmployeeWeek === 'function')
+        ? global.HoursRules.calculateEmployeeWeek(emp, monIso, store)
+        : { normalHours: 0, otHours: 0, sunHours: 0, phHours: 0, totalHours: 0, daysWorked: 0, taxiTrips: 0, taxiAmount: 0 };
+
       if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate < monIso && ts.totalHours === 0) return;
       if (emp.status !== 'ACTIVE' && ts.totalHours === 0) return;
       // Start-date guard: skip fixed-weekly staff before startDate if 0 hours worked
@@ -163,14 +166,14 @@
       const otherDed = round2(ov.otherDed || 0);
       const mealAllowance = ov.meals !== undefined && ov.meals !== ''
         ? round2(ov.meals)
-        : round2((Number(emp.dailyMealAllowance) || 0) * ts.daysWorked);
+        : round2((Number(emp.dailyMealAllowance) || 0) * (ts.daysWorked || 0));
 
       let basePay = 0;
       let premiumPay = 0;
       if (emp.payType === 'WEEKLY_FIXED') {
+        // Fixed-rate weekly staff receive their flat weekly rate only (no hourly OT/Sunday multiplication)
         basePay = round2(emp.rate);
-        const impliedHourly = round2(emp.rate / 45);
-        premiumPay = round2((ts.otHours * 1.5 + ts.sunHours * 1.5 + ts.phHours * 2.0) * impliedHourly);
+        premiumPay = 0;
       } else {
         basePay = round2(ts.normalHours * emp.rate);
         premiumPay = round2(
@@ -180,7 +183,9 @@
         );
       }
 
-      const taxiAmount = round2(ts.taxiAmount);
+      // Enforce staff taxiEligible flag even on previously locked shifts
+      const effectiveTaxiTrips = emp.taxiEligible !== false ? (Number(ts.taxiTrips) || 0) : 0;
+      const taxiAmount = emp.taxiEligible !== false ? round2(effectiveTaxiTrips * 10) : 0;
       const taxableGross = round2(basePay + premiumPay + mealAllowance + bonus);
       const gross = round2(taxableGross + taxiAmount);
 
@@ -240,7 +245,10 @@
     (store.employees || []).forEach(emp => {
       if (emp.payType !== 'MONTHLY_SALARY') return;
 
-      const moHours = HoursRules.calculateEmployeeMonthHours(emp, targetMonth, store);
+      const moHours = (global.HoursRules && typeof global.HoursRules.calculateEmployeeMonthHours === 'function')
+        ? global.HoursRules.calculateEmployeeMonthHours(emp, targetMonth, store)
+        : { totalHours: 0, normalHours: 0, otHours: 0, sunHours: 0, phHours: 0 };
+
       if (emp.status === 'RESIGNED' && emp.endDate && emp.endDate.slice(0, 7) < targetMonth && moHours.totalHours === 0) return;
       if (emp.status !== 'ACTIVE' && moHours.totalHours === 0) return;
       if (emp.startDate && emp.startDate > monthEnd && moHours.totalHours === 0) return;
@@ -257,7 +265,9 @@
       const payeCalc = calculateMonthlyPAYE(gross, emp.idNumber, payDate);
       const paye = payeCalc.paye;
 
-      const uifBase = emp.uifExempt ? 0 : Math.min(gross, UIF_MONTHLY_CEILING);
+      const declaredMoHrs = moHours.totalHours > 0 ? moHours.totalHours : 189;
+      const under24Hrs = declaredMoHrs < 24;
+      const uifBase = (emp.uifExempt || under24Hrs) ? 0 : Math.min(gross, UIF_MONTHLY_CEILING);
       const uifEmp = round2(uifBase * 0.01);
       const uifEmpr = round2(uifBase * 0.01);
       const sdlEmpr = round2(gross * 0.01);
@@ -466,11 +476,12 @@
       if (emp.payType === 'MONTHLY_SALARY') {
         const mRow = monthlyRun.rows.find(r => r.emp.id === emp.id);
         if (!mRow && emp.status !== 'ACTIVE') return;
-        const hrs = mRow ? (mRow.hours.totalHours > 0 ? mRow.hours.totalHours : 195) : 0;
+        const hrs = mRow ? (mRow.hours.totalHours > 0 ? mRow.hours.totalHours : 189) : 0;
+        const under24 = hrs < 24;
         const remun = mRow ? mRow.gross : 0;
-        const uifTotal = mRow ? round2(mRow.uifEmp + mRow.uifEmpr) : 0;
+        const uifTotal = (mRow && !under24) ? round2(mRow.uifEmp + mRow.uifEmpr) : 0;
         const idInfo = PayrollStore.extractDobAndAgeFromSaId(emp.idNumber, `${targetMonth}-28`);
-        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : '');
+        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : (under24 ? '07' : ''));
 
         dataRows.push([
           targetMonth,
@@ -503,8 +514,12 @@
         });
 
         if (!foundInMonth && emp.status !== 'ACTIVE') return;
+        const under24 = aggHrs < 24;
+        if (under24 || emp.uifExempt) {
+          aggUifTotal = 0;
+        }
         const idInfo = PayrollStore.extractDobAndAgeFromSaId(emp.idNumber, `${targetMonth}-28`);
-        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : '');
+        const reason = emp.uifNonContribReason || (emp.uifExempt ? '08' : (under24 ? '07' : ''));
 
         dataRows.push([
           targetMonth,
@@ -741,7 +756,9 @@
     const wb = XLSX.utils.book_new();
 
     // Sheet 1: Weekly Timesheet Hours
-    const ts = HoursRules.calculateWeeklyTimesheet(monIso, 'ALL');
+    const ts = (global.HoursRules && typeof global.HoursRules.calculateWeeklyTimesheet === 'function')
+      ? global.HoursRules.calculateWeeklyTimesheet(monIso, 'ALL')
+      : { weekStart: monIso, weekEnd: PayrollStore.addDaysISO(monIso, 6), rows: [] };
     const hrsAoa = [
       [`${meta.name} — Weekly Timesheet Hours (${ts.weekStart} to ${ts.weekEnd})`],
       [],
