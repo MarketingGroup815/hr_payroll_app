@@ -1,56 +1,13 @@
 /* ============================================================================
  * store-data.js
- * Multi-Store State Management, localStorage Persistence, Branch Header & Logo
- * Metadata, South African Public Holidays, SA ID DOB/Age Parser, Department &
- * P&L Group Mapping, and Events
+ * Multi-Store State Management, localStorage Persistence, South African Public
+ * Holidays, SA ID DOB/Age Parser, Department & P&L Group Mapping, and Events
  * ============================================================================ */
 
 (function (global) {
   'use strict';
 
   const STORAGE_KEY = 'sabino_hospitality_payroll_v2';
-
-  const DEFAULT_STORE_BRANDING = {
-    sabino_spur: {
-      code: 'SAB',
-      name: 'Sabino Canyon Spur',
-      legalName: 'Sabino Canyon (Pty) Ltd',
-      location: 'Malmesbury, Western Cape',
-      address: 'Unit Shop 18, De Zwartland Market, Piket Street, Swartland, Malmesbury, 7300',
-      phone: '',
-      email: '',
-      regNo: '',
-      uifRef: '',
-      payeRef: '',
-      logoDataUrl: ''
-    },
-    tdk_knysna: {
-      code: 'TDK',
-      name: 'The Daily Coffee Café Knysna',
-      legalName: '',
-      location: 'Knysna, Western Cape',
-      address: 'Knysna, Western Cape',
-      phone: '',
-      email: '',
-      regNo: '',
-      uifRef: '',
-      payeRef: '',
-      logoDataUrl: ''
-    },
-    heritage_1702: {
-      code: '1702',
-      name: '1702 Heritage Kitchen',
-      legalName: '',
-      location: 'Durbanville Hills, Western Cape',
-      address: 'Durbanville Hills, Western Cape',
-      phone: '',
-      email: '',
-      regNo: '',
-      uifRef: '',
-      payeRef: '',
-      logoDataUrl: ''
-    }
-  };
 
   const DEPARTMENT_OPTIONS = [
     { value: 'BOH_KITCHEN', label: 'BOH (Kitchen)', pnlGroup: 'BOH' },
@@ -316,30 +273,6 @@
     };
   }
 
-  function normalizeStoreMeta(raw) {
-    const item = Object.assign({}, raw || {});
-    const id = String(item.id || generateId('store'));
-    const preset = DEFAULT_STORE_BRANDING[id] || {};
-    const name = String(item.name || preset.name || 'Restaurant Branch').trim();
-    const code = String(item.code || preset.code || name.slice(0, 3)).trim().toUpperCase();
-    const location = String(item.location || preset.location || 'South Africa').trim();
-
-    return {
-      id,
-      code,
-      name,
-      legalName: item.legalName != null ? String(item.legalName).trim() : (preset.legalName || ''),
-      location,
-      address: item.address != null ? String(item.address).trim() : (preset.address || location),
-      phone: item.phone != null ? String(item.phone).trim() : (preset.phone || ''),
-      email: item.email != null ? String(item.email).trim() : (preset.email || ''),
-      regNo: item.regNo != null ? String(item.regNo).trim() : (preset.regNo || ''),
-      uifRef: item.uifRef != null ? String(item.uifRef).trim() : (preset.uifRef || ''),
-      payeRef: item.payeRef != null ? String(item.payeRef).trim() : (preset.payeRef || ''),
-      logoDataUrl: item.logoDataUrl != null ? String(item.logoDataUrl) : (preset.logoDataUrl || '')
-    };
-  }
-
   function normalizeEmployee(raw) {
     const emp = Object.assign({}, raw || {});
     return {
@@ -422,9 +355,45 @@
       activeWeekStart: mon,
       activePayrollMonth: today.slice(0, 7),
       storesMeta: [
-        normalizeStoreMeta({ id: 'sabino_spur' }),
-        normalizeStoreMeta({ id: 'tdk_knysna' }),
-        normalizeStoreMeta({ id: 'heritage_1702' })
+        {
+          id: 'sabino_spur',
+          code: 'SAB',
+          name: 'Sabino Canyon Spur',
+          legalName: 'Sabino Canyon (Pty) Ltd',
+          location: 'Malmesbury, Western Cape',
+          address: 'Unit Shop 18, De Zwartland Market, Piket Street, Swartland, Malmesbury, 7300',
+          contact: 'Tel: +27 (0)22 482 1234 | Email: malmesbury@spur.co.za',
+          regNo: '2021/482910/07',
+          uifRef: 'U120485912',
+          payeRef: '732019482',
+          logoDataUrl: ''
+        },
+        {
+          id: 'tdk_knysna',
+          code: 'TDK',
+          name: 'The Daily Coffee Café Knysna',
+          legalName: 'The Daily Coffee Café Knysna',
+          location: 'Knysna, Western Cape',
+          address: 'Knysna, Western Cape',
+          contact: '',
+          regNo: '',
+          uifRef: '',
+          payeRef: '',
+          logoDataUrl: ''
+        },
+        {
+          id: 'heritage_1702',
+          code: '1702',
+          name: '1702 Heritage Kitchen',
+          legalName: '1702 Heritage Kitchen',
+          location: 'Durbanville Hills, Western Cape',
+          address: 'Durbanville Hills, Western Cape',
+          contact: '',
+          regNo: '',
+          uifRef: '',
+          payeRef: '',
+          logoDataUrl: ''
+        }
       ],
       stores: {
         sabino_spur: createEmptyStoreData(),
@@ -444,7 +413,22 @@
     if (!Array.isArray(merged.storesMeta) || merged.storesMeta.length === 0) {
       merged.storesMeta = base.storesMeta;
     } else {
-      merged.storesMeta = merged.storesMeta.map(normalizeStoreMeta);
+      merged.storesMeta = merged.storesMeta.map(m => {
+        const defMeta = base.storesMeta.find(b => b.id === m.id) || {};
+        return Object.assign(
+          {
+            legalName: m.name || '',
+            address: m.location || 'South Africa',
+            contact: '',
+            regNo: '',
+            uifRef: '',
+            payeRef: '',
+            logoDataUrl: ''
+          },
+          defMeta,
+          m
+        );
+      });
     }
     if (!merged.stores || typeof merged.stores !== 'object') {
       merged.stores = base.stores;
@@ -517,18 +501,15 @@
   }
 
   function getActiveStoreMeta() {
-    const found = appState.storesMeta.find(m => m.id === appState.activeStoreId) || appState.storesMeta[0];
-    return normalizeStoreMeta(found);
+    return appState.storesMeta.find(m => m.id === appState.activeStoreId) || appState.storesMeta[0];
   }
 
   function updateActiveStoreMeta(patch) {
-    const idx = appState.storesMeta.findIndex(m => m.id === appState.activeStoreId);
-    if (idx < 0) return getActiveStoreMeta();
-    const updated = normalizeStoreMeta(Object.assign({}, appState.storesMeta[idx], patch || {}));
-    appState.storesMeta[idx] = updated;
-    syncTopControls();
+    const meta = getActiveStoreMeta();
+    if (!meta || !patch || typeof patch !== 'object') return meta;
+    Object.assign(meta, patch);
     saveState();
-    return updated;
+    return meta;
   }
 
   function emitDayLocked(dateStr, locked) {
@@ -660,12 +641,19 @@
       if (!name || !name.trim()) return;
       const code = prompt('Enter short 3–4 letter branch code (e.g. SAB, TDK):', name.trim().slice(0, 3).toUpperCase()) || 'BRN';
       const id = generateId('store');
-      appState.storesMeta.push(normalizeStoreMeta({
+      appState.storesMeta.push({
         id,
         code: code.trim().toUpperCase(),
         name: name.trim(),
-        location: 'South Africa'
-      }));
+        legalName: name.trim(),
+        location: 'South Africa',
+        address: 'South Africa',
+        contact: '',
+        regNo: '',
+        uifRef: '',
+        payeRef: '',
+        logoDataUrl: ''
+      });
       appState.stores[id] = createEmptyStoreData();
       appState.activeStoreId = id;
       syncTopControls();
@@ -770,7 +758,6 @@
     getLastFridayOfMonth,
     isPublicHoliday,
     extractDobAndAgeFromSaId,
-    normalizeStoreMeta,
     normalizeEmployee,
     normalizeShiftEntry,
     getState,
