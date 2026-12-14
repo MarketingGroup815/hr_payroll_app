@@ -2,7 +2,8 @@
  * hours-rules.js
  * Sectoral Determination 14 (Hospitality) Weekly Timesheet Matrix Engine
  * Ordinary Hours Cap (45h/wk, 9h/day or 8h/day >5 days), 1.5x OT & Sunday,
- * 2.0x SA Public Holidays, Paid Leave Integration, BCEA Alerts & CSV Export
+ * 2.0x SA Public Holidays, Paid Leave Range Splitting (1.0x Ordinary),
+ * BCEA Alerts & CSV Export
  * ============================================================================ */
 
 (function (global) {
@@ -28,6 +29,7 @@
     let totalRawHours = 0;
     let sunHours = 0;
     let phHours = 0;
+    let paidLeaveTotal = 0;
     let taxiTrips = 0;
     let taxiAmount = 0;
     let hasNso = false;
@@ -69,17 +71,18 @@
         }
       }
 
-      // Include approved BCEA paid leave hours (Annual / Sick / Family) on non-worked days
-      let paidLeaveHrs = 0;
-      (activeStore.leaveRecords || []).forEach(lv => {
-        if (lv.empId === emp.id && lv.date === dIso) {
-          paidLeaveHrs += round2(lv.hours);
-        }
-      });
+      // Split multi-day BCEA paid leave (Annual / Sick / Family) across From..To dates
+      const paidLeaveHrs = PayrollStore.getLeaveHoursForDate(activeStore.leaveRecords, emp.id, dIso);
+      paidLeaveTotal = round2(paidLeaveTotal + paidLeaveHrs);
+
+      if (paidLeaveHrs > 0) {
+        const leaveNote = `Paid Leave ${paidLeaveHrs.toFixed(2)}h`;
+        punches = punches ? `${punches} + ${leaveNote}` : leaveNote;
+      }
 
       const effectiveDayHrs = round2(workedHrs + paidLeaveHrs);
       if (effectiveDayHrs > 0) daysWorked++;
-      if (effectiveDayHrs > 11) hasBceaDailyAlert = true;
+      if (workedHrs > 11) hasBceaDailyAlert = true;
 
       totalRawHours = round2(totalRawHours + effectiveDayHrs);
       taxiTrips += dayTaxi;
@@ -100,39 +103,41 @@
       };
       daily.push(dayCell);
 
+      // Paid leave is ALWAYS 1.0x ordinary pay; only worked POS hours attract Sunday/PH/OT premiums
       if (isPh) {
-        phHours = round2(phHours + effectiveDayHrs);
+        phHours = round2(phHours + workedHrs);
       } else if (isSun) {
-        sunHours = round2(sunHours + effectiveDayHrs);
+        sunHours = round2(sunHours + workedHrs);
       } else {
         nonHolidayWeekdays.push(dayCell);
       }
     }
 
     // Sectoral Determination 14: 9.00h daily ordinary cap (<=5 days) or 8.00h (>5 days), max 45.00h/wk
-    const nonHolidayDaysWorked = nonHolidayWeekdays.filter(d => d.hours > 0).length;
+    const nonHolidayDaysWorked = nonHolidayWeekdays.filter(d => d.workedHours > 0).length;
     const dailyOrdinaryCap = nonHolidayDaysWorked > 5 ? 8 : 9;
 
-    let normalHours = 0;
+    let workedNormalHours = 0;
     let otHours = 0;
 
     nonHolidayWeekdays.forEach(d => {
-      if (d.hours <= 0) return;
-      const ord = Math.min(d.hours, dailyOrdinaryCap);
-      const dailyOt = Math.max(0, round2(d.hours - dailyOrdinaryCap));
-      normalHours = round2(normalHours + ord);
+      if (d.workedHours <= 0) return;
+      const ord = Math.min(d.workedHours, dailyOrdinaryCap);
+      const dailyOt = Math.max(0, round2(d.workedHours - dailyOrdinaryCap));
+      workedNormalHours = round2(workedNormalHours + ord);
       otHours = round2(otHours + dailyOt);
     });
 
-    if (normalHours > 45) {
-      const weeklyOverflow = round2(normalHours - 45);
-      normalHours = 45;
+    if (workedNormalHours > 45) {
+      const weeklyOverflow = round2(workedNormalHours - 45);
+      workedNormalHours = 45;
       otHours = round2(otHours + weeklyOverflow);
     }
 
+    const normalHours = round2(workedNormalHours + paidLeaveTotal);
     const totalHours = round2(normalHours + otHours + sunHours + phHours);
     const weightedPayHours = round2(normalHours + (otHours * 1.5) + (sunHours * 1.5) + (phHours * 2.0));
-    const hasBceaWeeklyAlert = totalHours > 55;
+    const hasBceaWeeklyAlert = round2(totalHours - paidLeaveTotal) > 55;
 
     return {
       emp,
@@ -140,6 +145,7 @@
       weekEnd: PayrollStore.addDaysISO(monIso, 6),
       daily,
       daysWorked,
+      paidLeaveHours: paidLeaveTotal,
       normalHours,
       otHours,
       sunHours,
@@ -170,7 +176,6 @@
       if (isResignedBeforeWeek && calc.totalHours === 0 && !calc.hasNso) return;
       if (emp.status !== 'ACTIVE' && calc.totalHours === 0 && !calc.hasNso) return;
 
-      // Include active employees or anyone with shifts/NSO logged in this week
       if (emp.status === 'ACTIVE' || calc.totalHours > 0 || calc.hasNso) {
         rows.push(calc);
       }
@@ -220,6 +225,9 @@
   function calculateEmployeeMonthHours(emp, monthStr, store) {
     const activeStore = store || PayrollStore.getActiveStore();
     const targetMonth = String(monthStr || PayrollStore.getState().activePayrollMonth).slice(0, 7);
+    const [yr, mo] = targetMonth.split('-').map(Number);
+    const daysInMonth = yr && mo ? new Date(yr, mo, 0).getDate() : 31;
+
     let totalHours = 0;
     let normalHours = 0;
     let otHours = 0;
@@ -227,36 +235,43 @@
     let phHours = 0;
     let taxiTrips = 0;
 
-    Object.keys(activeStore.dailyLogs || {}).forEach(dIso => {
-      if (dIso.slice(0, 7) !== targetMonth) return;
-      const dayLog = activeStore.dailyLogs[dIso];
-      if (!dayLog || !dayLog.locked || !Array.isArray(dayLog.entries)) return;
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dIso = `${targetMonth}-${String(day).padStart(2, '0')}`;
+      const dayLog = activeStore.dailyLogs && activeStore.dailyLogs[dIso];
 
-      const match = dayLog.entries.find(
-        e => (e.empId || e.employeeId) === emp.id ||
-          (emp.pilotNumber && String(e.pilotNumber) === String(emp.pilotNumber))
-      );
-      if (!match || match.nsoFlag) return;
+      if (dayLog && dayLog.locked && Array.isArray(dayLog.entries)) {
+        const match = dayLog.entries.find(
+          e => (e.empId || e.employeeId) === emp.id ||
+            (emp.pilotNumber && String(e.pilotNumber) === String(emp.pilotNumber))
+        );
+        if (match && !match.nsoFlag) {
+          const hrs = round2(match.hours != null ? match.hours : match.decimalHours);
+          const dt = PayrollStore.parseISODate(dIso);
+          const isSun = dt && dt.getDay() === 0;
+          const isPh = PayrollStore.isPublicHoliday(dIso);
 
-      const hrs = round2(match.hours != null ? match.hours : match.decimalHours);
-      const dt = PayrollStore.parseISODate(dIso);
-      const isSun = dt && dt.getDay() === 0;
-      const isPh = PayrollStore.isPublicHoliday(dIso);
-
-      totalHours = round2(totalHours + hrs);
-      if (isPh) {
-        phHours = round2(phHours + hrs);
-      } else if (isSun) {
-        sunHours = round2(sunHours + hrs);
-      } else {
-        const ord = Math.min(hrs, 9);
-        normalHours = round2(normalHours + ord);
-        otHours = round2(otHours + Math.max(0, round2(hrs - 9)));
+          totalHours = round2(totalHours + hrs);
+          if (isPh) {
+            phHours = round2(phHours + hrs);
+          } else if (isSun) {
+            sunHours = round2(sunHours + hrs);
+          } else {
+            const ord = Math.min(hrs, 9);
+            normalHours = round2(normalHours + ord);
+            otHours = round2(otHours + Math.max(0, round2(hrs - 9)));
+          }
+          if (emp.taxiEligible !== false && (match.taxi || Number(match.taxiTrip) > 0) && hrs > 0) {
+            taxiTrips += 1;
+          }
+        }
       }
-      if (emp.taxiEligible !== false && (match.taxi || Number(match.taxiTrip) > 0) && hrs > 0) {
-        taxiTrips += 1;
+
+      const leaveHrs = PayrollStore.getLeaveHoursForDate(activeStore.leaveRecords, emp.id, dIso);
+      if (leaveHrs > 0) {
+        normalHours = round2(normalHours + leaveHrs);
+        totalHours = round2(totalHours + leaveHrs);
       }
-    });
+    }
 
     return {
       totalHours,
@@ -340,7 +355,7 @@
         if (d.nsoFlag) {
           return `<td class="p-2 text-right font-mono font-bold bg-[#FBEAEA] text-[#7F2D2D]" title="${PayrollStore.escapeHtml(d.punches)}">NSO</td>`;
         }
-        if (d.hours > 11) {
+        if (d.workedHours > 11) {
           return `<td class="p-2 text-right font-mono font-bold bg-[#FBF3E4] text-[#73511B]" title="${PayrollStore.escapeHtml(d.punches)}">${d.hours.toFixed(2)}</td>`;
         }
         if (d.hours > 0) {
