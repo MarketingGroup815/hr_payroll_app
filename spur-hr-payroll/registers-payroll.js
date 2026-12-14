@@ -1,540 +1,934 @@
-/**
+/* ============================================================================
  * registers-payroll.js
- * Sabino Canyon Spur — Zero-Backend Hospitality Payroll & Register Engine
- *
- * Updates applied:
- * 1. Taxi Allowance: R10.00 per qualifying night shift (clock-out > 18:00 / 1080 mins,
- *    including post-midnight rollovers up to 01:00) for taxiEligible staff; excluded from
- *    the UIF-qualifying remuneration base and tracked cleanly alongside taxi recovery.
- * 2. UIF Calculation: 1% employee + 1% employer (2% total) on UIF-qualifying remuneration
- *    capped at R17,712.00/month (R177.12 max per side) and R4,087.38/week (R40.87 max per side),
- *    24-hour monthly minimum threshold, 189-hour monthly ordinary cap, and Sunday-end
- *    calendar month attribution for straddling Monday-Sunday weeks.
- * 3. Fixed-Rate Staff: Flat weekly/monthly rate payout bypassing hourly multiplication while
- *    retaining shift logs for attendance, taxi eligibility, and uFiling hours; start-date
- *    guards; period-aware uniform/loan installments; 25% BCEA Sec 34 breakage/shortage cap.
- */
+ * Tab 3: Staff & Rates Vault (9 Departments, SA ID Age/DOB & Visa Checks)
+ * Tab 4: Uniform, Breakage/Shortage (25% Cap), Staff Loans & Paid Leave Logs
+ * Tab 5: Weekly Wage Run (10% Cash / 90% Bank EFT) & Monthly PAYE Salaries
+ * ============================================================================ */
 
 (function (global) {
   'use strict';
 
-  const STATUTORY = {
-    UIF_RATE_EMP: 0.01,
-    UIF_RATE_ER: 0.01,
-    UIF_MONTHLY_CAP_GROSS: 17712.00,
-    UIF_MONTHLY_CAP_CONTRIB: 177.12,
-    UIF_WEEKLY_CAP_GROSS: 4087.38,   // R17,712 * 12 / 52
-    UIF_WEEKLY_CAP_CONTRIB: 40.87,
-    UIF_MIN_MONTHLY_HOURS: 24,
-    MONTHLY_ORDINARY_HOURS_CAP: 189, // 45 hrs/week * 4.2 weeks
-    WEEKLY_ORDINARY_HOURS_CAP: 45,
-    SDL_RATE: 0.01,
-    TAXI_NIGHT_ALLOWANCE: 10.00,
-    TAXI_CUTOFF_MINS: 1080,          // 18:00 (6:00 PM)
-    TAXI_ROLLOVER_MAX_MINS: 60,      // 01:00 AM next-day rollover ceiling
-    BCEA_DEDUCTION_CAP_PCT: 0.25,
-    TAX_YEAR: '2026/2027',
-    REBATE_PRIMARY: 17820.00,
-    REBATE_SECONDARY: 9765.00,
-    REBATE_TERTIARY: 3249.00,
-    TAX_BRACKETS: [
-      { min: 0,       max: 245100,   base: 0,      rate: 0.18 },
-      { min: 245100,  max: 383100,   base: 44118,  rate: 0.26 },
-      { min: 383100,  max: 530200,   base: 79998,  rate: 0.31 },
-      { min: 530200,  max: 695800,   base: 125599, rate: 0.36 },
-      { min: 695800,  max: 887000,   base: 185215, rate: 0.39 },
-      { min: 887000,  max: 1878600,  base: 259783, rate: 0.41 },
-      { min: 1878600, max: Infinity, base: 666339, rate: 0.45 }
-    ]
-  };
-
-  function round2(val) {
-    return Math.round((Number(val) + Number.EPSILON) * 100) / 100;
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
   }
 
-  function parseISODate(dateStr) {
-    if (!dateStr || typeof dateStr !== 'string') return null;
-    const parts = dateStr.slice(0, 10).split('-').map(Number);
-    if (parts.length !== 3 || parts.some(isNaN)) return null;
-    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  function formatPayTypeLabel(payType) {
+    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed';
+    if (payType === 'MONTHLY_SALARY') return 'Monthly Salary';
+    return 'Weekly Hourly';
   }
 
-  function formatISODate(dateObj) {
-    if (!(dateObj instanceof Date) || isNaN(dateObj.getTime())) return '';
-    const y = dateObj.getUTCFullYear();
-    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-
-  function getMondayOfWeek(dateStr) {
-    const dt = parseISODate(dateStr);
-    if (!dt) return '';
-    const day = dt.getUTCDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
-    const diff = day === 0 ? -6 : 1 - day;
-    dt.setUTCDate(dt.getUTCDate() + diff);
-    return formatISODate(dt);
-  }
-
-  function getSundayOfWeek(dateStr) {
-    const mon = parseISODate(getMondayOfWeek(dateStr));
-    if (!mon) return '';
-    mon.setUTCDate(mon.getUTCDate() + 6);
-    return formatISODate(mon);
-  }
-
-  function getLastFridayOfMonth(yearMonth) {
-    const [y, m] = yearMonth.split('-').map(Number);
-    if (!y || !m) return null;
-    const lastDay = new Date(Date.UTC(y, m, 0));
-    const day = lastDay.getUTCDay();
-    const offset = (day >= 5) ? (day - 5) : (day + 2);
-    lastDay.setUTCDate(lastDay.getUTCDate() - offset);
-    return lastDay;
-  }
-
-  function getAgeFromSAID(idNumber, referenceDate) {
-    const clean = String(idNumber || '').replace(/\D/g, '');
-    if (clean.length < 6) return 30;
-    const yy = parseInt(clean.slice(0, 2), 10);
-    const mm = parseInt(clean.slice(2, 4), 10);
-    const dd = parseInt(clean.slice(4, 6), 10);
-    const ref = referenceDate instanceof Date ? referenceDate : new Date();
-    const refYear = ref.getUTCFullYear();
-    const currentTwoDigit = refYear % 100;
-    const fullYear = yy <= currentTwoDigit ? (2000 + yy) : (1900 + yy);
-    let age = refYear - fullYear;
-    const refMonth = ref.getUTCMonth() + 1;
-    const refDay = ref.getUTCDate();
-    if (refMonth < mm || (refMonth === mm && refDay < dd)) {
-      age -= 1;
+  function getDeptBadgeHtml(deptCode) {
+    const label = PayrollStore.getDeptLabel(deptCode);
+    const group = PayrollStore.getPnlDeptGroup(deptCode);
+    if (PayrollStore.normalizeDeptCode(deptCode) === 'UNASSIGNED') {
+      return '<span class="px-2 py-0.5 rounded border text-[10px] font-semibold bg-[#FBEAEA] text-[#7F2D2D] border-[#E7BDBD]">Unassigned</span>';
     }
-    return Math.max(0, age);
+    const cls = group === 'BOH'
+      ? 'bg-[#E8F1FA] text-[#1E3B56] border-[#C5D8EB]'
+      : group === 'FOH'
+        ? 'bg-[#E5F3EC] text-[#1E523A] border-[#BFE0CF]'
+        : 'bg-[#F1F5F9] text-slate-700 border-slate-300';
+    return `<span class="px-2 py-0.5 rounded border text-[10px] font-semibold ${cls}">${PayrollStore.escapeHtml(label)}</span>`;
   }
 
-  function calculateMonthlyPAYE(monthlyTaxableGross, idNumber, payDateObj) {
-    const gross = Math.max(0, Number(monthlyTaxableGross) || 0);
-    if (gross <= 0) return 0;
+  function inferDefaultDeptForForm(emp) {
+    const norm = PayrollStore.normalizeDeptCode(emp && emp.dept);
+    if (norm !== 'UNASSIGNED') return norm;
+    const title = String((emp && emp.jobTitle) || '').toLowerCase();
+    if (title.includes('waiter') || title.includes('server')) return 'FOH_WAITER';
+    if (title.includes('runner')) return 'FOH_RUNNER';
+    if (title.includes('desk') || title.includes('host')) return 'FOH_DESK';
+    if (title.includes('pcaa') || title.includes('minder')) return 'BOH_PCAA';
+    if (title.includes('manager')) return 'MANAGER_GENERAL';
+    return 'BOH_KITCHEN';
+  }
 
-    const annualGross = gross * 12;
-    let annualTax = 0;
+  /* --------------------------------------------------------------------------
+   * 1. Tab 3: Staff & Rates Vault CRUD + Validation
+   * -------------------------------------------------------------------------- */
+  function clearEmployeeForm() {
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    };
+    setVal('empEditId', '');
+    setVal('empPilotNo', '');
+    setVal('empFullName', '');
+    setVal('empIdNumber', '');
+    setVal('empJobTitle', '');
+    setVal('empDept', 'BOH_KITCHEN');
+    setVal('empPayType', 'WEEKLY_HOURLY');
+    setVal('empRate', '');
+    setVal('empMeals', '0');
+    setVal('empStartDate', PayrollStore.todayISO());
+    setVal('empEndDate', '');
+    setVal('empVisaExpiry', '');
+    setVal('empBankName', '');
+    setVal('empBankAccount', '');
+    setVal('empBranchCode', '');
+    setVal('empUifCode', '');
 
-    for (let i = 0; i < STATUTORY.TAX_BRACKETS.length; i++) {
-      const b = STATUTORY.TAX_BRACKETS[i];
-      if (annualGross > b.min) {
-        const taxableInBracket = Math.min(annualGross, b.max) - b.min;
-        annualTax = b.base + taxableInBracket * b.rate;
-      } else {
-        break;
+    const taxiChk = document.getElementById('empTaxiEligible');
+    if (taxiChk) taxiChk.checked = true;
+    const uifChk = document.getElementById('empUifExempt');
+    if (uifChk) uifChk.checked = false;
+
+    const saveBtn = document.getElementById('btnSaveEmployee');
+    if (saveBtn) saveBtn.textContent = 'Save Staff Member';
+  }
+
+  function populateEmployeeFormForEdit(empId) {
+    const store = PayrollStore.getActiveStore();
+    const emp = (store.employees || []).find(e => e.id === empId);
+    if (!emp) return;
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val == null ? '' : val;
+    };
+
+    setVal('empEditId', emp.id);
+    setVal('empPilotNo', emp.pilotNumber);
+    setVal('empFullName', emp.fullName);
+    setVal('empIdNumber', emp.idNumber);
+    setVal('empJobTitle', emp.jobTitle);
+    setVal('empDept', inferDefaultDeptForForm(emp));
+    setVal('empPayType', emp.payType);
+    setVal('empRate', emp.rate || '');
+    setVal('empMeals', emp.monthlyMealAllowance || 0);
+    setVal('empStartDate', emp.startDate || PayrollStore.todayISO());
+    setVal('empEndDate', emp.endDate || '');
+    setVal('empVisaExpiry', emp.visaExpiry || '');
+    setVal('empBankName', emp.bankName || '');
+    setVal('empBankAccount', emp.bankAccount || '');
+    setVal('empBranchCode', emp.branchCode || '');
+    setVal('empUifCode', emp.uifNonContribReason || '');
+
+    const taxiChk = document.getElementById('empTaxiEligible');
+    if (taxiChk) taxiChk.checked = emp.taxiEligible !== false;
+    const uifChk = document.getElementById('empUifExempt');
+    if (uifChk) uifChk.checked = Boolean(emp.uifExempt);
+
+    const saveBtn = document.getElementById('btnSaveEmployee');
+    if (saveBtn) saveBtn.textContent = `Update ${emp.fullName}`;
+
+    document.getElementById('staffForm')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function handleSaveEmployee(evt) {
+    evt.preventDefault();
+    const store = PayrollStore.getActiveStore();
+    if (!Array.isArray(store.employees)) store.employees = [];
+
+    const editId = (document.getElementById('empEditId')?.value || '').trim();
+    const pilotNumber = (document.getElementById('empPilotNo')?.value || '').trim();
+    const fullName = (document.getElementById('empFullName')?.value || '').trim();
+    const idNumber = (document.getElementById('empIdNumber')?.value || '').trim();
+    const jobTitle = (document.getElementById('empJobTitle')?.value || '').trim();
+    const dept = document.getElementById('empDept')?.value || 'BOH_KITCHEN';
+    const payType = document.getElementById('empPayType')?.value || 'WEEKLY_HOURLY';
+    const rate = Math.max(0, parseFloat(document.getElementById('empRate')?.value) || 0);
+    const monthlyMealAllowance = Math.max(0, parseFloat(document.getElementById('empMeals')?.value) || 0);
+    const startDate = document.getElementById('empStartDate')?.value || PayrollStore.todayISO();
+    const endDate = document.getElementById('empEndDate')?.value || '';
+    const visaExpiry = document.getElementById('empVisaExpiry')?.value || '';
+    const bankName = (document.getElementById('empBankName')?.value || '').trim();
+    const bankAccount = (document.getElementById('empBankAccount')?.value || '').trim();
+    const branchCode = (document.getElementById('empBranchCode')?.value || '').trim();
+    const uifNonContribReason = document.getElementById('empUifCode')?.value || '';
+    const taxiEligible = Boolean(document.getElementById('empTaxiEligible')?.checked);
+    const uifExempt = Boolean(document.getElementById('empUifExempt')?.checked);
+
+    if (!fullName) {
+      PayrollStore.showToast('Employee Full Name is required.', 'warning');
+      return;
+    }
+
+    if (pilotNumber) {
+      const duplicatePilot = store.employees.find(
+        e => e.id !== editId && e.status === 'ACTIVE' && String(e.pilotNumber).trim() === pilotNumber
+      );
+      if (duplicatePilot) {
+        PayrollStore.showToast(
+          `Notice: Pilot #${pilotNumber} is already assigned to ${duplicatePilot.fullName}.`,
+          'warning'
+        );
       }
     }
 
-    const age = getAgeFromSAID(idNumber, payDateObj);
-    let rebate = STATUTORY.REBATE_PRIMARY;
-    if (age >= 65) rebate += STATUTORY.REBATE_SECONDARY;
-    if (age >= 75) rebate += STATUTORY.REBATE_TERTIARY;
+    const status = endDate ? 'RESIGNED' : 'ACTIVE';
+    const normalized = PayrollStore.normalizeEmployee({
+      id: editId || PayrollStore.generateId('emp'),
+      pilotNumber,
+      fullName,
+      idNumber,
+      jobTitle,
+      dept,
+      payType,
+      rate,
+      monthlyMealAllowance,
+      dailyMealAllowance: 0,
+      startDate,
+      endDate,
+      visaExpiry,
+      bankName,
+      bankAccount,
+      branchCode,
+      uifNonContribReason,
+      status,
+      taxiEligible,
+      uifExempt
+    });
 
-    const netAnnualTax = Math.max(0, annualTax - rebate);
-    return round2(netAnnualTax / 12);
-  }
-
-  function timeStrToMins(hhmm) {
-    if (!hhmm || typeof hhmm !== 'string' || !hhmm.includes(':')) return null;
-    const [h, m] = hhmm.split(':').map(Number);
-    if (isNaN(h) || isNaN(m)) return null;
-    return h * 60 + m;
-  }
-
-  /**
-   * Evaluates whether a shift qualifies for the R10 Night-Shift Taxi Allowance.
-   * Qualifies when employee has taxiEligible === true and final clock-out is
-   * strictly after 18:00 (1080 mins), including post-midnight rollovers <= 01:00 (60 mins).
-   */
-  function isShiftTaxiEligible(shift, emp) {
-    if (!emp || !emp.taxiEligible) return false;
-    if (!shift || shift.nsoFlag) return false;
-
-    let outMins = typeof shift.outMins === 'number' ? shift.outMins : timeStrToMins(shift.timeOut);
-    const inMins = typeof shift.inMins === 'number' ? shift.inMins : timeStrToMins(shift.timeIn);
-    if (outMins === null) return false;
-
-    if (inMins !== null && outMins < inMins && outMins <= STATUTORY.TAXI_ROLLOVER_MAX_MINS) {
-      outMins += 1440;
+    if (editId) {
+      const idx = store.employees.findIndex(e => e.id === editId);
+      if (idx >= 0) {
+        store.employees[idx] = normalized;
+      } else {
+        store.employees.push(normalized);
+      }
+    } else {
+      store.employees.push(normalized);
     }
 
-    return outMins > STATUTORY.TAXI_CUTOFF_MINS;
-  }
-
-  /**
-   * Calculates capped UIF employee & employer contributions.
-   * Excludes taxi reimbursement allowance from the UIF-qualifying remuneration base.
-   */
-  function calculateUIF(uifQualifyingGross, periodType, monthlyHoursWorked) {
-    const base = Math.max(0, Number(uifQualifyingGross) || 0);
-    if (base <= 0) {
-      return { uifBase: 0, cappedBase: 0, employeeUIF: 0, employerUIF: 0, totalUIF: 0, exemptReason: 'NO_REMUNERATION' };
-    }
-
-    if (periodType === 'monthly' && typeof monthlyHoursWorked === 'number' && monthlyHoursWorked < STATUTORY.UIF_MIN_MONTHLY_HOURS) {
-      return { uifBase: round2(base), cappedBase: 0, employeeUIF: 0, employerUIF: 0, totalUIF: 0, exemptReason: 'UNDER_24_HOURS' };
-    }
-
-    const capGross = periodType === 'weekly'
-      ? STATUTORY.UIF_WEEKLY_CAP_GROSS
-      : STATUTORY.UIF_MONTHLY_CAP_GROSS;
-
-    const capContrib = periodType === 'weekly'
-      ? STATUTORY.UIF_WEEKLY_CAP_CONTRIB
-      : STATUTORY.UIF_MONTHLY_CAP_CONTRIB;
-
-    const cappedBase = Math.min(base, capGross);
-    const employeeUIF = Math.min(round2(cappedBase * STATUTORY.UIF_RATE_EMP), capContrib);
-    const employerUIF = Math.min(round2(cappedBase * STATUTORY.UIF_RATE_ER), capContrib);
-
-    return {
-      uifBase: round2(base),
-      cappedBase: round2(cappedBase),
-      employeeUIF,
-      employerUIF,
-      totalUIF: round2(employeeUIF + employerUIF),
-      exemptReason: null
-    };
-  }
-
-  /**
-   * Period-aware uniform and staff loan installment calculator.
-   * Dynamically determines active installment number from issueDate/loanDate to periodEnd.
-   */
-  function calculatePeriodInstallments(items, periodEndStr, cadence) {
-    const periodEnd = parseISODate(periodEndStr);
-    if (!periodEnd || !Array.isArray(items)) return { total: 0, breakdown: [] };
-
-    const msPerUnit = cadence === 'weekly' ? (7 * 86400000) : (30.4375 * 86400000);
-    let total = 0;
-    const breakdown = [];
-
-    items.forEach(item => {
-      if (!item || item.settled) return;
-      const startDt = parseISODate(item.issueDate || item.loanDate || item.startDate);
-      if (!startDt || periodEnd < startDt) return;
-
-      const totalInstallments = Math.max(1, parseInt(item.installments || item.totalInstallments || 1, 10));
-      const installmentAmt = round2(Number(item.installmentAmount) || (Number(item.totalAmount || 0) / totalInstallments));
-      const elapsedUnits = Math.floor((periodEnd.getTime() - startDt.getTime()) / msPerUnit) + 1;
-
-      if (elapsedUnits >= 1 && elapsedUnits <= totalInstallments && installmentAmt > 0) {
-        total = round2(total + installmentAmt);
-        breakdown.push({
-          id: item.id || '',
-          label: item.description || item.itemName || 'Installment',
-          installmentNumber: elapsedUnits,
-          totalInstallments,
-          tag: `${elapsedUnits}/${totalInstallments}`,
-          amount: installmentAmt
+    // Propagate updated name, Pilot #, and department onto locked daily logs
+    Object.keys(store.dailyLogs || {}).forEach(dKey => {
+      const dayLog = store.dailyLogs[dKey];
+      if (dayLog && Array.isArray(dayLog.entries)) {
+        dayLog.entries = dayLog.entries.map(entry => {
+          const sameEmp = (entry.empId || entry.employeeId) === normalized.id ||
+            (normalized.pilotNumber && String(entry.pilotNumber) === String(normalized.pilotNumber));
+          if (!sameEmp) return entry;
+          return PayrollStore.normalizeShiftEntry(
+            Object.assign({}, entry, {
+              empId: normalized.id,
+              employeeId: normalized.id,
+              pilotNumber: normalized.pilotNumber,
+              employeeName: normalized.fullName,
+              dept: normalized.dept
+            }),
+            store.employees
+          );
         });
       }
     });
 
-    return { total, breakdown };
+    PayrollStore.saveState();
+    clearEmployeeForm();
+    PayrollStore.showToast(
+      editId ? `Updated ${normalized.fullName}.` : `Added ${normalized.fullName} to Staff Vault.`,
+      'success'
+    );
   }
 
-  /**
-   * Enforces BCEA Section 34 25% net-pay ceiling on breakage and till shortage deductions.
-   */
-  function applyBCEABreakageCap(breakageItems, preRegisterNetPay) {
-    const availableNet = Math.max(0, Number(preRegisterNetPay) || 0);
-    const maxDeductible = round2(availableNet * STATUTORY.BCEA_DEDUCTION_CAP_PCT);
-    let remainingCap = maxDeductible;
-    let deductedTotal = 0;
-    let carriedForwardTotal = 0;
-    const lines = [];
+  function renderStaffTable() {
+    const tbody = document.getElementById('staffTableBody');
+    if (!tbody) return;
 
-    (breakageItems || []).forEach(rec => {
-      if (!rec || rec.settled || !rec.signedConsent) return;
-      const owing = round2(Number(rec.balanceOwing ?? rec.amount) || 0);
-      if (owing <= 0) return;
+    const store = PayrollStore.getActiveStore();
+    const query = (document.getElementById('staffSearchInput')?.value || '').trim().toLowerCase();
+    const statusFilter = document.getElementById('staffStatusFilter')?.value || 'ACTIVE';
+    const today = PayrollStore.todayISO();
+    const soonDate = PayrollStore.addDaysISO(today, 30);
 
-      const applied = Math.min(owing, remainingCap);
-      const carried = round2(owing - applied);
-      remainingCap = round2(remainingCap - applied);
-      deductedTotal = round2(deductedTotal + applied);
-      carriedForwardTotal = round2(carriedForwardTotal + carried);
+    const filtered = (store.employees || [])
+      .filter(emp => {
+        if (statusFilter === 'ACTIVE' && emp.status !== 'ACTIVE') return false;
+        if (statusFilter === 'RESIGNED' && emp.status !== 'RESIGNED') return false;
+        if (!query) return true;
+        const hay = [
+          emp.pilotNumber,
+          emp.fullName,
+          emp.idNumber,
+          emp.jobTitle,
+          PayrollStore.getDeptLabel(emp.dept)
+        ].join(' ').toLowerCase();
+        return hay.includes(query);
+      })
+      .sort((a, b) => {
+        const pA = parseInt(a.pilotNumber, 10);
+        const pB = parseInt(b.pilotNumber, 10);
+        if (!isNaN(pA) && !isNaN(pB) && pA !== pB) return pA - pB;
+        return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+      });
 
-      lines.push({
-        id: rec.id || '',
-        reason: rec.reason || 'Breakage / Shortage',
-        requested: owing,
-        deducted: applied,
-        carriedForward: carried
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-400">No staff profiles match the current filter.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(emp => {
+      const idInfo = PayrollStore.extractDobAndAgeFromSaId(emp.idNumber, today);
+      const idSub = idInfo.valid
+        ? `<div class="text-[10px] text-slate-500">DOB ${idInfo.dob} &bull; Age ${idInfo.age}</div>`
+        : emp.idNumber
+          ? '<div class="text-[10px] text-[#73511B]">Passport / Non-13-digit ID</div>'
+          : '<div class="text-[10px] text-[#7F2D2D] font-semibold">Missing ID / Passport</div>';
+
+      let visaBadge = '';
+      if (emp.visaExpiry) {
+        if (emp.visaExpiry < today) {
+          visaBadge = `<div class="text-[10px] font-bold text-[#7F2D2D]">Permit Expired (${emp.visaExpiry})</div>`;
+        } else if (emp.visaExpiry <= soonDate) {
+          visaBadge = `<div class="text-[10px] font-semibold text-[#73511B]">Permit Expiring (${emp.visaExpiry})</div>`;
+        }
+      }
+
+      const missingRate = !(Number(emp.rate) > 0);
+      const rateSuffix = emp.payType === 'WEEKLY_HOURLY' ? '/hr' : emp.payType === 'WEEKLY_FIXED' ? '/wk' : '/mo';
+      const statusPill = emp.status === 'RESIGNED'
+        ? `<span class="px-2 py-0.5 rounded-full bg-[#FBEAEA] text-[#7F2D2D] text-[10px] font-semibold">Resigned${emp.endDate ? ` (${emp.endDate})` : ''}</span>`
+        : '<span class="px-2 py-0.5 rounded-full bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">Active</span>';
+
+      return `
+        <tr class="hover:bg-[#EDF3F8]">
+          <td class="p-2 font-mono font-semibold text-slate-700">${PayrollStore.escapeHtml(emp.pilotNumber || '-')}</td>
+          <td class="p-2">
+            <div class="font-bold text-slate-900">${PayrollStore.escapeHtml(emp.fullName)}</div>
+            <div class="text-[10px] text-slate-500">${emp.taxiEligible ? 'Taxi Eligible' : 'No Taxi'}${emp.uifExempt ? ' &bull; UIF Exempt' : ''}</div>
+          </td>
+          <td class="p-2 font-mono text-slate-700">
+            <div>${PayrollStore.escapeHtml(emp.idNumber || '-')}</div>
+            ${idSub}
+            ${visaBadge}
+          </td>
+          <td class="p-2">
+            <div class="font-semibold text-slate-800 mb-0.5">${PayrollStore.escapeHtml(emp.jobTitle || '-')}</div>
+            ${getDeptBadgeHtml(emp.dept)}
+          </td>
+          <td class="p-2 text-slate-700">
+            <div>${formatPayTypeLabel(emp.payType)}</div>
+            ${emp.monthlyMealAllowance > 0 ? `<div class="text-[10px] text-slate-500">Meals: ${PayrollStore.formatZar(emp.monthlyMealAllowance)}/mo</div>` : ''}
+          </td>
+          <td class="p-2 text-right font-mono font-bold ${missingRate ? 'text-[#7F2D2D]' : 'text-slate-900'}">
+            ${PayrollStore.formatZar(emp.rate)}${rateSuffix}
+          </td>
+          <td class="p-2">
+            <div class="font-mono text-[11px] text-slate-600 mb-0.5">${PayrollStore.escapeHtml(emp.startDate || '-')}</div>
+            ${statusPill}
+          </td>
+          <td class="p-2 whitespace-nowrap space-x-1">
+            <button type="button" data-edit-emp="${emp.id}" class="px-2 py-0.5 rounded border border-[#C5D4E2] bg-white hover:bg-[#DCE7F2] text-[11px] font-semibold text-[#1E3B56]">Edit</button>
+            <button type="button" data-toggle-emp="${emp.id}" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700">${emp.status === 'ACTIVE' ? 'Resign' : 'Reactivate'}</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('[data-edit-emp]').forEach(btn => {
+      btn.addEventListener('click', () => populateEmployeeFormForEdit(btn.getAttribute('data-edit-emp')));
+    });
+
+    tbody.querySelectorAll('[data-toggle-emp]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-toggle-emp');
+        const emp = (store.employees || []).find(e => e.id === id);
+        if (!emp) return;
+        if (emp.status === 'ACTIVE') {
+          emp.status = 'RESIGNED';
+          emp.endDate = emp.endDate || PayrollStore.todayISO();
+          PayrollStore.showToast(`Marked ${emp.fullName} as Resigned.`, 'info');
+        } else {
+          emp.status = 'ACTIVE';
+          emp.endDate = '';
+          PayrollStore.showToast(`Reactivated ${emp.fullName}.`, 'success');
+        }
+        PayrollStore.saveState();
       });
     });
-
-    return {
-      maxCap: maxDeductible,
-      deductedTotal,
-      carriedForwardTotal,
-      lines
-    };
   }
 
-  function isFixedRateEmployee(emp) {
-    const type = String(emp?.payType || emp?.wageType || '').toLowerCase();
-    return Boolean(
-      emp?.isFixedRate ||
-      type === 'fixed' ||
-      type === 'fixed_weekly' ||
-      type === 'fixed_monthly' ||
-      type === 'salaried'
-    );
-  }
+  /* --------------------------------------------------------------------------
+   * 2. Tab 4: Uniforms, Breakages/Shortages, Staff Loans & Paid Leave
+   * -------------------------------------------------------------------------- */
+  function populateRegisterEmployeeDropdowns() {
+    const store = PayrollStore.getActiveStore();
+    const activeStaff = (store.employees || [])
+      .filter(e => e.status === 'ACTIVE')
+      .sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || '')));
 
-  /**
-   * Computes a single employee's weekly pay run (Monday to Sunday).
-   */
-  function calculateWeeklyEmployeePay(emp, weekShifts, registers, weekStartStr) {
-    const wkStart = getMondayOfWeek(weekStartStr);
-    const wkEnd = getSundayOfWeek(wkStart);
-    const shifts = Array.isArray(weekShifts) ? weekShifts : [];
+    const optionsHtml = activeStaff.length > 0
+      ? activeStaff.map(e => `<option value="${e.id}">${PayrollStore.escapeHtml(e.fullName)}${e.pilotNumber ? ` (#${PayrollStore.escapeHtml(e.pilotNumber)})` : ''}</option>`).join('')
+      : '<option value="">Add active staff in Tab 3 first</option>';
 
-    // Aggregate exact minutes from valid shifts
-    let totalMins = 0;
-    let sundayMins = 0;
-    let holidayMins = 0;
-    let taxiShiftCount = 0;
-
-    shifts.forEach(s => {
-      if (!s || s.nsoFlag) return;
-      const mins = Math.max(0, Math.round(Number(s.finalMins ?? (Number(s.payableHours || 0) * 60))));
-      totalMins += mins;
-
-      const dt = parseISODate(s.date);
-      if (s.isPublicHoliday) {
-        holidayMins += mins;
-      } else if (dt && dt.getUTCDay() === 0) {
-        sundayMins += mins;
-      }
-
-      if (isShiftTaxiEligible(s, emp)) {
-        taxiShiftCount += 1;
+    ['uniEmpSelect', 'brkEmpSelect', 'loanEmpSelect', 'leaveEmpSelect'].forEach(selId => {
+      const sel = document.getElementById(selId);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = optionsHtml;
+      if (prev && activeStaff.some(e => e.id === prev)) {
+        sel.value = prev;
       }
     });
+  }
 
-    const totalHours = round2(totalMins / 60);
-    const sundayHours = round2(sundayMins / 60);
-    const holidayHours = round2(holidayMins / 60);
-    const regularAndOtMins = Math.max(0, totalMins - sundayMins - holidayMins);
-    const ordinaryCapMins = STATUTORY.WEEKLY_ORDINARY_HOURS_CAP * 60;
-    const ordinaryHours = round2(Math.min(regularAndOtMins, ordinaryCapMins) / 60);
-    const overtimeHours = round2(Math.max(0, regularAndOtMins - ordinaryCapMins) / 60);
+  function setDefaultRegisterDates() {
+    const today = PayrollStore.todayISO();
+    ['uniIssueDate', 'brkDate', 'loanDate', 'leaveDate'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && !el.value) el.value = today;
+    });
+  }
 
-    // Start-date guard: skip fixed-weekly staff before startDate if 0 hours logged
-    const fixed = isFixedRateEmployee(emp);
-    if (fixed && emp.startDate && wkEnd < emp.startDate && totalMins === 0) {
-      return null;
-    }
+  function renderRegisters() {
+    populateRegisterEmployeeDropdowns();
+    setDefaultRegisterDates();
 
-    let ordinaryPay = 0;
-    let overtimePay = 0;
-    let sundayPay = 0;
-    let holidayPay = 0;
-    let fixedBasePay = 0;
-
-    if (fixed) {
-      // Fixed-rate staff receive flat weekly rate (or monthly / 4.3333 if configured monthly on weekly sheet)
-      const weeklyFlat = Number(emp.fixedWeeklyRate) > 0
-        ? Number(emp.fixedWeeklyRate)
-        : (Number(emp.fixedMonthlySalary || emp.baseRate || 0) / 4.333333);
-      fixedBasePay = round2(weeklyFlat);
-    } else {
-      const rate = Math.max(0, Number(emp.hourlyRate || emp.baseRate) || 0);
-      ordinaryPay = round2(ordinaryHours * rate);
-      overtimePay = round2(overtimeHours * rate * 1.5);
-      sundayPay = round2(sundayHours * rate * 1.5);
-      holidayPay = round2(holidayHours * rate * 2.0);
-    }
-
-    const bonusPay = round2(Number(registers?.bonuses?.[emp.id]) || 0);
-    const taxiAllowance = round2(taxiShiftCount * STATUTORY.TAXI_NIGHT_ALLOWANCE);
-
-    // UIF-qualifying gross excludes the R10 non-remuneration taxi reimbursement
-    const uifQualifyingGross = round2(fixedBasePay + ordinaryPay + overtimePay + sundayPay + holidayPay + bonusPay);
-    const totalGrossEarnings = round2(uifQualifyingGross + taxiAllowance);
-
-    const uif = calculateUIF(uifQualifyingGross, 'weekly', totalHours);
-
-    // Taxi recovery/advance deduction handled post-UIF to match Excel columns
-    const taxiRecovery = round2(Number(registers?.taxiRecoveries?.[emp.id]) || 0);
-
-    const uniformDed = calculatePeriodInstallments(registers?.uniforms?.[emp.id], wkEnd, 'weekly');
-    const loanDed = calculatePeriodInstallments(registers?.loans?.[emp.id], wkEnd, 'weekly');
-
-    const preRegisterNet = round2(
-      totalGrossEarnings - uif.employeeUIF - taxiRecovery - uniformDed.total - loanDed.total
-    );
-
-    const breakage = applyBCEABreakageCap(registers?.breakages?.[emp.id], preRegisterNet);
-    const totalDeductions = round2(
-      uif.employeeUIF + taxiRecovery + uniformDed.total + loanDed.total + breakage.deductedTotal
-    );
-    const netPay = round2(Math.max(0, totalGrossEarnings - totalDeductions));
-
-    return {
-      employeeId: emp.id,
-      employeeName: emp.name,
-      department: emp.department || 'FOH',
-      isFixedRate: fixed,
-      weekStart: wkStart,
-      weekEnd: wkEnd,
-      sundayMonthKey: wkEnd.slice(0, 7),
-      hours: {
-        ordinary: ordinaryHours,
-        overtime: overtimeHours,
-        sunday: sundayHours,
-        holiday: holidayHours,
-        total: totalHours
-      },
-      earnings: {
-        fixedBasePay,
-        ordinaryPay,
-        overtimePay,
-        sundayPay,
-        holidayPay,
-        bonusPay,
-        taxiShiftCount,
-        taxiAllowance,
-        uifQualifyingGross,
-        totalGrossEarnings
-      },
-      deductions: {
-        employeeUIF: uif.employeeUIF,
-        employerUIF: uif.employerUIF,
-        taxiRecovery,
-        uniformInstallments: uniformDed,
-        loanInstallments: loanDed,
-        breakageCap: breakage,
-        totalDeductions
-      },
-      netPay
+    const store = PayrollStore.getActiveStore();
+    const empNameById = id => {
+      const emp = (store.employees || []).find(e => e.id === id);
+      return emp ? emp.fullName : 'Unknown Staff';
     };
+
+    // 1. Uniforms
+    const uniBody = document.getElementById('uniTableBody');
+    if (uniBody) {
+      const list = store.uniforms || [];
+      uniBody.innerHTML = list.length === 0
+        ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No uniform issues recorded.</td></tr>'
+        : list.map(u => {
+            const perInst = round2((Number(u.totalCost) || 0) / Math.max(1, parseInt(u.installments, 10) || 1));
+            return `
+              <tr>
+                <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(u.empId))}</td>
+                <td class="p-1.5 text-slate-700">${PayrollStore.escapeHtml(u.itemDesc)}</td>
+                <td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(u.totalCost)}</td>
+                <td class="p-1.5 text-center font-mono">${u.installments}x (${PayrollStore.formatZar(perInst)})</td>
+                <td class="p-1.5 font-mono text-slate-600">${PayrollStore.escapeHtml(u.issueDate)}</td>
+                <td class="p-1.5"><button type="button" data-del-uni="${u.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button></td>
+              </tr>
+            `;
+          }).join('');
+
+      uniBody.querySelectorAll('[data-del-uni]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-del-uni');
+          store.uniforms = (store.uniforms || []).filter(x => x.id !== id);
+          PayrollStore.saveState();
+          PayrollStore.showToast('Removed uniform entry.', 'info');
+        });
+      });
+    }
+
+    // 2. Breakages & Shortages
+    const brkBody = document.getElementById('brkTableBody');
+    if (brkBody) {
+      const list = store.breakages || [];
+      brkBody.innerHTML = list.length === 0
+        ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No breakage or shortage records.</td></tr>'
+        : list.map(b => {
+            const compliant = Boolean(b.signed && b.fairHearing);
+            const badge = compliant
+              ? '<span class="px-1.5 py-0.5 rounded bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">Signed + Hearing (25% Cap)</span>'
+              : '<span class="px-1.5 py-0.5 rounded bg-[#FBF3E4] text-[#73511B] text-[10px] font-semibold">Held (Needs Consent/Hearing)</span>';
+            return `
+              <tr>
+                <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(b.empId))}</td>
+                <td class="p-1.5 text-slate-700">${PayrollStore.escapeHtml(b.reason)}</td>
+                <td class="p-1.5 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(b.amount)}</td>
+                <td class="p-1.5 font-mono text-slate-600">${PayrollStore.escapeHtml(b.date)}</td>
+                <td class="p-1.5">${badge}</td>
+                <td class="p-1.5"><button type="button" data-del-brk="${b.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button></td>
+              </tr>
+            `;
+          }).join('');
+
+      brkBody.querySelectorAll('[data-del-brk]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-del-brk');
+          store.breakages = (store.breakages || []).filter(x => x.id !== id);
+          PayrollStore.saveState();
+          PayrollStore.showToast('Removed breakage/shortage record.', 'info');
+        });
+      });
+    }
+
+    // 3. Staff Loans / Advances
+    const loanBody = document.getElementById('loanTableBody');
+    if (loanBody) {
+      const list = store.loans || [];
+      loanBody.innerHTML = list.length === 0
+        ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No staff loans or advances recorded.</td></tr>'
+        : list.map(ln => {
+            const perInst = round2((Number(ln.amount) || 0) / Math.max(1, parseInt(ln.installments, 10) || 1));
+            return `
+              <tr>
+                <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(ln.empId))}</td>
+                <td class="p-1.5 text-slate-700">${PayrollStore.escapeHtml(ln.reason)}</td>
+                <td class="p-1.5 text-right font-mono">${PayrollStore.formatZar(ln.amount)}</td>
+                <td class="p-1.5 text-center font-mono">${ln.installments}x (${PayrollStore.formatZar(perInst)})</td>
+                <td class="p-1.5 font-mono text-slate-600">${PayrollStore.escapeHtml(ln.startDate || ln.date)}</td>
+                <td class="p-1.5"><button type="button" data-del-loan="${ln.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button></td>
+              </tr>
+            `;
+          }).join('');
+
+      loanBody.querySelectorAll('[data-del-loan]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-del-loan');
+          store.loans = (store.loans || []).filter(x => x.id !== id);
+          PayrollStore.saveState();
+          PayrollStore.showToast('Removed staff loan entry.', 'info');
+        });
+      });
+    }
+
+    // 4. Paid Leave Log
+    const leaveBody = document.getElementById('leaveTableBody');
+    if (leaveBody) {
+      const list = store.leaveRecords || [];
+      leaveBody.innerHTML = list.length === 0
+        ? '<tr><td colspan="6" class="p-3 text-center text-slate-400">No paid leave entries logged.</td></tr>'
+        : list.map(lv => `
+            <tr>
+              <td class="p-1.5 font-semibold text-slate-800">${PayrollStore.escapeHtml(empNameById(lv.empId))}</td>
+              <td class="p-1.5"><span class="px-1.5 py-0.5 rounded bg-[#E5F3EC] text-[#1E523A] text-[10px] font-semibold">${PayrollStore.escapeHtml(lv.leaveType)}</span></td>
+              <td class="p-1.5 font-mono text-slate-600">${PayrollStore.escapeHtml(lv.date)}</td>
+              <td class="p-1.5 text-right font-mono font-semibold">${Number(lv.hours || 0).toFixed(2)}h</td>
+              <td class="p-1.5 text-slate-600">${PayrollStore.escapeHtml(lv.notes || '-')}</td>
+              <td class="p-1.5"><button type="button" data-del-leave="${lv.id}" class="text-[#7F2D2D] hover:underline font-semibold">Remove</button></td>
+            </tr>
+          `).join('');
+
+      leaveBody.querySelectorAll('[data-del-leave]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-del-leave');
+          store.leaveRecords = (store.leaveRecords || []).filter(x => x.id !== id);
+          PayrollStore.saveState();
+          PayrollStore.showToast('Removed paid leave entry.', 'info');
+        });
+      });
+    }
   }
 
-  /**
-   * Computes monthly payroll summary & uFiling declaration data for a target YYYY-MM month.
-   * Attributes weekly runs strictly by Sunday period-end date (wkEnd.slice(0, 7) === targetMonth)
-   * so straddling weeks reconcile 1-to-1 with declared uFiling hours.
-   */
-  function calculateMonthlyPayroll(employees, allWeeklyRuns, monthlyOverrides, targetMonth) {
-    const payDate = getLastFridayOfMonth(targetMonth);
-    const monthEndStr = payDate ? formatISODate(new Date(Date.UTC(payDate.getUTCFullYear(), payDate.getUTCMonth() + 1, 0))) : `${targetMonth}-28`;
-    const list = Array.isArray(employees) ? employees : [];
-    const runs = Array.isArray(allWeeklyRuns) ? allWeeklyRuns : [];
-    const overrides = monthlyOverrides || {};
+  /* --------------------------------------------------------------------------
+   * 3. Tab 5: Weekly Wage Run & Monthly Salaried PAYE Tables
+   * -------------------------------------------------------------------------- */
+  function calculateWeeklyPayroll(weekStartIso) {
+    const monIso = PayrollStore.getMondayOfWeek(weekStartIso || PayrollStore.getState().activeWeekStart);
+    const sunIso = PayrollStore.getSundayOfWeek(monIso);
+    if (global.ExportsPayslips && typeof global.ExportsPayslips.computeWeeklyPayroll === 'function') {
+      return global.ExportsPayslips.computeWeeklyPayroll(monIso);
+    }
+    return { weekStart: monIso, weekEnd: sunIso, rows: [] };
+  }
 
-    return list.map(emp => {
-      const empWeeklyRuns = runs.filter(
-        r => r && r.employeeId === emp.id && (r.sundayMonthKey || getSundayOfWeek(r.weekStart).slice(0, 7)) === targetMonth
-      );
+  function calculateMonthlyPayroll(monthStr) {
+    const targetMonth = String(monthStr || PayrollStore.getState().activePayrollMonth).slice(0, 7);
+    if (global.ExportsPayslips && typeof global.ExportsPayslips.computeMonthlyPayroll === 'function') {
+      return global.ExportsPayslips.computeMonthlyPayroll(targetMonth);
+    }
+    return { monthStr: targetMonth, payDate: PayrollStore.getLastFridayOfMonth(targetMonth), rows: [] };
+  }
 
-      const rawWeeklyHours = round2(empWeeklyRuns.reduce((sum, r) => sum + (r.hours?.total || 0), 0));
-      const cappedMonthlyOrdinaryHours = round2(Math.min(rawWeeklyHours, STATUTORY.MONTHLY_ORDINARY_HOURS_CAP));
-      const monthlyOvertimeHours = round2(Math.max(0, rawWeeklyHours - STATUTORY.MONTHLY_ORDINARY_HOURS_CAP));
+  function renderPayrollTables() {
+    const state = PayrollStore.getState();
+    const store = PayrollStore.getActiveStore();
+    const monIso = PayrollStore.getMondayOfWeek(state.activeWeekStart || PayrollStore.todayISO());
+    const sunIso = PayrollStore.getSundayOfWeek(monIso);
+    const targetMonth = String(state.activePayrollMonth || monIso.slice(0, 7)).slice(0, 7);
 
-      const isMonthlySalaried = String(emp.payType || '').toLowerCase() === 'fixed_monthly' || String(emp.payType || '').toLowerCase() === 'salaried';
-      const ov = overrides[emp.id] || {};
+    const wkTitle = document.getElementById('payWeekTitle');
+    if (wkTitle) wkTitle.textContent = `${monIso} to ${sunIso}`;
 
-      // Start-date guard for monthly salaried staff
-      if (isMonthlySalaried && emp.startDate && monthEndStr < emp.startDate && rawWeeklyHours === 0) {
-        return null;
+    const wkRun = calculateWeeklyPayroll(monIso);
+    const wkTotals = wkRun.rows.reduce(
+      (acc, r) => {
+        acc.basePay = round2(acc.basePay + r.basePay);
+        acc.premiumPay = round2(acc.premiumPay + r.premiumPay);
+        acc.taxiAndMeal = round2(acc.taxiAndMeal + r.taxiAmount + r.mealAllowance);
+        acc.bonus = round2(acc.bonus + r.bonus);
+        acc.gross = round2(acc.gross + r.gross);
+        acc.uifEmp = round2(acc.uifEmp + r.uifEmp);
+        acc.brkUni = round2(acc.brkUni + r.breakageDed + r.uniformDed);
+        acc.loan = round2(acc.loan + r.loanDed);
+        acc.otherDed = round2(acc.otherDed + r.otherDed);
+        acc.totalDeductions = round2(acc.totalDeductions + r.totalDeductions);
+        acc.netPay = round2(acc.netPay + r.netPay);
+        acc.cash10 = round2(acc.cash10 + r.cash10);
+        acc.bank90 = round2(acc.bank90 + r.bank90);
+        return acc;
+      },
+      {
+        basePay: 0, premiumPay: 0, taxiAndMeal: 0, bonus: 0, gross: 0,
+        uifEmp: 0, brkUni: 0, loan: 0, otherDed: 0, totalDeductions: 0,
+        netPay: 0, cash10: 0, bank90: 0
       }
+    );
 
-      // Blank meal override reverts to employee profile default; explicit 0 stays 0
-      const hasMealOverride = ov.mealAllowance !== undefined && ov.mealAllowance !== '' && ov.mealAllowance !== null;
-      const mealAllowance = round2(hasMealOverride ? Number(ov.mealAllowance) : Number(emp.defaultMealAllowance || 0));
+    const setTxt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    setTxt('wkKpiGross', PayrollStore.formatZar(wkTotals.gross));
+    setTxt('wkKpiUif', PayrollStore.formatZar(wkTotals.uifEmp));
+    setTxt('wkKpiDed', PayrollStore.formatZar(wkTotals.totalDeductions));
+    setTxt('wkKpiNet', PayrollStore.formatZar(wkTotals.netPay));
+    setTxt('wkKpiCash10', PayrollStore.formatZar(wkTotals.cash10));
+    setTxt('wkKpiBank90', PayrollStore.formatZar(wkTotals.bank90));
 
-      let uifQualifyingGross = 0;
-      let taxiAllowance = 0;
-      let weeklyUIFAlreadyDeducted = 0;
-
-      if (isMonthlySalaried) {
-        const baseSalary = round2(Number(emp.fixedMonthlySalary || emp.baseRate || 0));
-        const monthlyBonus = round2(Number(ov.bonus || 0));
-        uifQualifyingGross = round2(baseSalary + mealAllowance + monthlyBonus);
-        taxiAllowance = round2(Number(ov.taxiAllowance || 0));
+    const wkBody = document.getElementById('weeklyPayrollBody');
+    const wkFoot = document.getElementById('weeklyPayrollFoot');
+    if (wkBody && wkFoot) {
+      if (wkRun.rows.length === 0) {
+        wkBody.innerHTML = '<tr><td colspan="13" class="p-6 text-center text-slate-400">No weekly hourly or fixed-wage employees found for this week.</td></tr>';
+        wkFoot.innerHTML = '';
       } else {
-        uifQualifyingGross = round2(
-          empWeeklyRuns.reduce((sum, r) => sum + (r.earnings?.uifQualifyingGross || 0), 0) + mealAllowance
-        );
-        taxiAllowance = round2(
-          empWeeklyRuns.reduce((sum, r) => sum + (r.earnings?.taxiAllowance || 0), 0)
-        );
-        weeklyUIFAlreadyDeducted = round2(
-          empWeeklyRuns.reduce((sum, r) => sum + (r.deductions?.employeeUIF || 0), 0)
-        );
+        wkBody.innerHTML = wkRun.rows.map(r => {
+          const rateLabel = r.emp.payType === 'WEEKLY_FIXED'
+            ? `${PayrollStore.formatZar(r.emp.rate)}/wk`
+            : `${PayrollStore.formatZar(r.emp.rate)}/h`;
+          const brkUniAmt = round2(r.breakageDed + r.uniformDed);
+          const brkUniTitle = [r.breakageNote, r.uniformNote].filter(Boolean).join(' | ');
+          const carryNote = r.breakageCarryForward > 0
+            ? `<div class="text-[9px] text-[#73511B]">25% cap: ${PayrollStore.formatZar(r.breakageCarryForward)} held</div>`
+            : '';
+
+          return `
+            <tr class="hover:bg-[#EDF3F8]">
+              <td class="p-2">
+                <div class="font-bold text-slate-900">${PayrollStore.escapeHtml(r.emp.fullName)}</div>
+                <div class="text-[10px] text-slate-500">${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(r.emp.dept))} &bull; ${r.hours.totalHours.toFixed(2)}h</div>
+              </td>
+              <td class="p-2 text-right font-mono text-slate-600">${rateLabel}</td>
+              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.basePay)}</td>
+              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.premiumPay)}</td>
+              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(round2(r.taxiAmount + r.mealAllowance))}</td>
+              <td class="p-2 text-right">
+                <input type="number" step="0.01" min="0" data-wk-ov="bonus" data-emp-id="${r.emp.id}" value="${r.bonus || ''}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
+              </td>
+              <td class="p-2 text-right font-mono font-bold text-slate-900">${PayrollStore.formatZar(r.gross)}</td>
+              <td class="p-2 text-right font-mono text-slate-700">${PayrollStore.formatZar(r.uifEmp)}</td>
+              <td class="p-2 text-right font-mono text-[#7F2D2D]" title="${PayrollStore.escapeHtml(brkUniTitle)}">
+                ${PayrollStore.formatZar(brkUniAmt)}
+                ${carryNote}
+              </td>
+              <td class="p-2 text-right font-mono text-[#7F2D2D]" title="${PayrollStore.escapeHtml(r.loanNote)}">${PayrollStore.formatZar(r.loanDed)}</td>
+              <td class="p-2 text-right">
+                <input type="number" step="0.01" min="0" data-wk-ov="otherDed" data-emp-id="${r.emp.id}" value="${r.otherDed || ''}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
+              </td>
+              <td class="p-2 text-right font-mono font-bold text-[#1E523A]">${PayrollStore.formatZar(r.netPay)}</td>
+              <td class="p-2">
+                <button type="button" data-slip-type="WEEKLY" data-slip-emp="${r.emp.id}" class="px-2 py-0.5 rounded bg-[#3D5973] hover:bg-[#2E465C] text-white text-[11px] font-semibold">Payslip</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        wkFoot.innerHTML = `
+          <tr>
+            <td colspan="2" class="p-2 text-slate-800">WEEKLY TOTALS (${wkRun.rows.length} Staff)</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.basePay)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.premiumPay)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.taxiAndMeal)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.bonus)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.gross)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(wkTotals.uifEmp)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.brkUni)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.loan)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(wkTotals.otherDed)}</td>
+            <td class="p-2 text-right font-mono text-[#1E523A]">${PayrollStore.formatZar(wkTotals.netPay)}</td>
+            <td class="p-2"></td>
+          </tr>
+        `;
+
+        wkBody.querySelectorAll('[data-wk-ov]').forEach(inp => {
+          inp.addEventListener('change', () => {
+            const field = inp.getAttribute('data-wk-ov');
+            const empId = inp.getAttribute('data-emp-id');
+            if (!store.weeklyOverrides) store.weeklyOverrides = {};
+            if (!store.weeklyOverrides[monIso]) store.weeklyOverrides[monIso] = {};
+            if (!store.weeklyOverrides[monIso][empId]) store.weeklyOverrides[monIso][empId] = {};
+            const val = Math.max(0, parseFloat(inp.value) || 0);
+            store.weeklyOverrides[monIso][empId][field] = val;
+            PayrollStore.saveState();
+          });
+        });
       }
+    }
 
-      const declaredHours = isMonthlySalaried
-        ? (rawWeeklyHours > 0 ? rawWeeklyHours : STATUTORY.MONTHLY_ORDINARY_HOURS_CAP)
-        : rawWeeklyHours;
+    // Monthly Salaried Table
+    const moRun = calculateMonthlyPayroll(targetMonth);
+    const moTitle = document.getElementById('payMonthTitle');
+    if (moTitle) moTitle.textContent = `${targetMonth} (Pay Date: ${moRun.payDate})`;
 
-      const uif = calculateUIF(uifQualifyingGross, 'monthly', declaredHours);
-      const paye = calculateMonthlyPAYE(uifQualifyingGross, emp.idNumber, payDate);
-      const sdl = round2(uifQualifyingGross * STATUTORY.SDL_RATE);
+    const moTotals = moRun.rows.reduce(
+      (acc, r) => {
+        acc.basicSalary = round2(acc.basicSalary + r.basicSalary);
+        acc.mealAllowance = round2(acc.mealAllowance + r.mealAllowance);
+        acc.incentive = round2(acc.incentive + r.incentive);
+        acc.gross = round2(acc.gross + r.gross);
+        acc.paye = round2(acc.paye + r.paye);
+        acc.uifEmp = round2(acc.uifEmp + r.uifEmp);
+        acc.uifSdl = round2(acc.uifSdl + r.uifEmp + r.uifEmpr + r.sdlEmpr);
+        acc.uniLoan = round2(acc.uniLoan + r.uniformDed + r.loanDed + r.breakageDed);
+        acc.otherDed = round2(acc.otherDed + r.otherDed);
+        acc.netPay = round2(acc.netPay + r.netPay);
+        return acc;
+      },
+      {
+        basicSalary: 0, mealAllowance: 0, incentive: 0, gross: 0,
+        paye: 0, uifEmp: 0, uifSdl: 0, uniLoan: 0, otherDed: 0, netPay: 0
+      }
+    );
 
-      const monthlyUniform = calculatePeriodInstallments(ov.uniforms, monthEndStr, 'monthly');
-      const monthlyLoan = calculatePeriodInstallments(ov.loans, monthEndStr, 'monthly');
+    setTxt('moKpiGross', PayrollStore.formatZar(moTotals.gross));
+    setTxt('moKpiPaye', PayrollStore.formatZar(moTotals.paye));
+    setTxt('moKpiUifSdl', PayrollStore.formatZar(moTotals.uifSdl));
+    setTxt('moKpiNet', PayrollStore.formatZar(moTotals.netPay));
 
-      const employeeUIFDue = isMonthlySalaried ? uif.employeeUIF : weeklyUIFAlreadyDeducted;
-      const employerUIFDue = isMonthlySalaried ? uif.employerUIF : round2(
-        empWeeklyRuns.reduce((sum, r) => sum + (r.deductions?.employerUIF || 0), 0)
-      );
+    const moBody = document.getElementById('monthlyPayrollBody');
+    const moFoot = document.getElementById('monthlyPayrollFoot');
+    if (moBody && moFoot) {
+      if (moRun.rows.length === 0) {
+        moBody.innerHTML = '<tr><td colspan="12" class="p-6 text-center text-slate-400">No monthly salaried employees found. Set Pay Type to Monthly Salary in Tab 3.</td></tr>';
+        moFoot.innerHTML = '';
+      } else {
+        const ovForMonth = (store.monthlyOverrides && store.monthlyOverrides[targetMonth]) || {};
 
-      const totalGross = round2(uifQualifyingGross + taxiAllowance);
-      const totalDeductions = round2(employeeUIFDue + paye + monthlyUniform.total + monthlyLoan.total);
-      const netPay = round2(Math.max(0, totalGross - totalDeductions));
+        moBody.innerHTML = moRun.rows.map(r => {
+          const empOv = ovForMonth[r.emp.id] || {};
+          const mealInputVal = empOv.meals !== undefined ? empOv.meals : (r.emp.monthlyMealAllowance || '');
+          const uniLoanAmt = round2(r.uniformDed + r.loanDed + r.breakageDed);
+          const ageLabel = r.age !== null ? `Age ${r.age}` : 'Age N/A';
 
-      return {
-        employeeId: emp.id,
-        idNumber: emp.idNumber || '',
-        employeeName: emp.name,
-        department: emp.department || 'FOH',
-        isFixedRate: isFixedRateEmployee(emp),
-        targetMonth,
-        declaredHours,
-        cappedMonthlyOrdinaryHours,
-        monthlyOvertimeHours,
-        uifQualifyingGross,
-        taxiAllowance,
-        totalGross,
-        employeeUIF: employeeUIFDue,
-        employerUIF: employerUIFDue,
-        totalUIF: round2(employeeUIFDue + employerUIFDue),
-        uifExemptReason: uif.exemptReason,
-        paye,
-        sdl,
-        monthlyUniform,
-        monthlyLoan,
-        totalDeductions,
-        netPay
-      };
-    }).filter(Boolean);
+          return `
+            <tr class="hover:bg-[#EDF3F8]">
+              <td class="p-2">
+                <div class="font-bold text-slate-900">${PayrollStore.escapeHtml(r.emp.fullName)} <span class="font-normal text-[10px] text-slate-500">(${ageLabel})</span></div>
+                <div class="text-[10px] text-slate-500">${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(r.emp.dept))}</div>
+              </td>
+              <td class="p-2 text-right font-mono text-slate-600">${r.hours.totalHours.toFixed(2)}h</td>
+              <td class="p-2 text-right font-mono">${PayrollStore.formatZar(r.basicSalary)}</td>
+              <td class="p-2 text-right">
+                <input type="number" step="0.01" min="0" data-mo-ov="meals" data-emp-id="${r.emp.id}" value="${mealInputVal}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
+              </td>
+              <td class="p-2 text-right">
+                <input type="number" step="0.01" min="0" data-mo-ov="incentive" data-emp-id="${r.emp.id}" value="${r.incentive || ''}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
+              </td>
+              <td class="p-2 text-right font-mono font-bold text-slate-900">${PayrollStore.formatZar(r.gross)}</td>
+              <td class="p-2 text-right font-mono font-semibold text-[#7F2D2D]">${PayrollStore.formatZar(r.paye)}</td>
+              <td class="p-2 text-right font-mono text-slate-700">${PayrollStore.formatZar(r.uifEmp)}</td>
+              <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(uniLoanAmt)}</td>
+              <td class="p-2 text-right">
+                <input type="number" step="0.01" min="0" data-mo-ov="otherDed" data-emp-id="${r.emp.id}" value="${r.otherDed || ''}" placeholder="0.00" class="w-20 text-right font-mono border border-[#C5D4E2] rounded px-1.5 py-0.5 bg-white" />
+              </td>
+              <td class="p-2 text-right font-mono font-bold text-[#1E523A]">${PayrollStore.formatZar(r.netPay)}</td>
+              <td class="p-2">
+                <button type="button" data-slip-type="MONTHLY" data-slip-emp="${r.emp.id}" class="px-2 py-0.5 rounded bg-[#3D5973] hover:bg-[#2E465C] text-white text-[11px] font-semibold">Payslip</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        moFoot.innerHTML = `
+          <tr>
+            <td colspan="2" class="p-2 text-slate-800">MONTHLY TOTALS (${moRun.rows.length} Staff)</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(moTotals.basicSalary)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(moTotals.mealAllowance)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(moTotals.incentive)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(moTotals.gross)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(moTotals.paye)}</td>
+            <td class="p-2 text-right font-mono">${PayrollStore.formatZar(moTotals.uifEmp)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(moTotals.uniLoan)}</td>
+            <td class="p-2 text-right font-mono text-[#7F2D2D]">${PayrollStore.formatZar(moTotals.otherDed)}</td>
+            <td class="p-2 text-right font-mono text-[#1E523A]">${PayrollStore.formatZar(moTotals.netPay)}</td>
+            <td class="p-2"></td>
+          </tr>
+        `;
+
+        moBody.querySelectorAll('[data-mo-ov]').forEach(inp => {
+          inp.addEventListener('change', () => {
+            const field = inp.getAttribute('data-mo-ov');
+            const empId = inp.getAttribute('data-emp-id');
+            if (!store.monthlyOverrides) store.monthlyOverrides = {};
+            if (!store.monthlyOverrides[targetMonth]) store.monthlyOverrides[targetMonth] = {};
+            if (!store.monthlyOverrides[targetMonth][empId]) store.monthlyOverrides[targetMonth][empId] = {};
+
+            if (field === 'meals' && inp.value.trim() === '') {
+              delete store.monthlyOverrides[targetMonth][empId].meals;
+            } else {
+              store.monthlyOverrides[targetMonth][empId][field] = Math.max(0, parseFloat(inp.value) || 0);
+            }
+            PayrollStore.saveState();
+          });
+        });
+      }
+    }
+
+    document.querySelectorAll('[data-slip-emp]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const empId = btn.getAttribute('data-slip-emp');
+        const type = btn.getAttribute('data-slip-type') || 'WEEKLY';
+        window.dispatchEvent(new CustomEvent('openPayslip', { detail: { empId, type } }));
+      });
+    });
   }
 
-  const PayrollEngine = {
-    STATUTORY,
-    getMondayOfWeek,
-    getSundayOfWeek,
-    getLastFridayOfMonth,
-    getAgeFromSAID,
-    calculateMonthlyPAYE,
-    isShiftTaxiEligible,
-    calculateUIF,
-    calculatePeriodInstallments,
-    applyBCEABreakageCap,
-    isFixedRateEmployee,
-    calculateWeeklyEmployeePay,
-    calculateMonthlyPayroll
+  /* --------------------------------------------------------------------------
+   * 4. Initialization & Form Event Wiring
+   * -------------------------------------------------------------------------- */
+  function refreshAllRegistersAndPayroll() {
+    renderStaffTable();
+    renderRegisters();
+    renderPayrollTables();
+  }
+
+  function initRegistersAndPayroll() {
+    clearEmployeeForm();
+    setDefaultRegisterDates();
+
+    document.getElementById('staffForm')?.addEventListener('submit', handleSaveEmployee);
+    document.getElementById('btnClearEmployeeForm')?.addEventListener('click', clearEmployeeForm);
+    document.getElementById('staffSearchInput')?.addEventListener('input', renderStaffTable);
+    document.getElementById('staffStatusFilter')?.addEventListener('change', renderStaffTable);
+
+    // Uniform Form
+    document.getElementById('uniForm')?.addEventListener('submit', evt => {
+      evt.preventDefault();
+      const store = PayrollStore.getActiveStore();
+      const empId = document.getElementById('uniEmpSelect')?.value;
+      const itemDesc = (document.getElementById('uniItemDesc')?.value || '').trim();
+      const totalCost = round2(parseFloat(document.getElementById('uniTotalCost')?.value) || 0);
+      const installments = Math.max(1, parseInt(document.getElementById('uniInstallments')?.value, 10) || 1);
+      const issueDate = document.getElementById('uniIssueDate')?.value || PayrollStore.todayISO();
+      const signed = Boolean(document.getElementById('uniSigned')?.checked);
+
+      if (!empId || !itemDesc || totalCost <= 0) {
+        PayrollStore.showToast('Select a staff member, item description, and valid cost.', 'warning');
+        return;
+      }
+      store.uniforms.push({
+        id: PayrollStore.generateId('uni'),
+        empId,
+        itemDesc,
+        totalCost,
+        installments,
+        issueDate,
+        signed
+      });
+      evt.target.reset();
+      document.getElementById('uniInstallments').value = '3';
+      document.getElementById('uniSigned').checked = true;
+      setDefaultRegisterDates();
+      PayrollStore.saveState();
+      PayrollStore.showToast('Added uniform installment schedule.', 'success');
+    });
+
+    // Breakage & Shortage Form
+    document.getElementById('brkForm')?.addEventListener('submit', evt => {
+      evt.preventDefault();
+      const store = PayrollStore.getActiveStore();
+      const empId = document.getElementById('brkEmpSelect')?.value;
+      const reason = (document.getElementById('brkReason')?.value || '').trim();
+      const amount = round2(parseFloat(document.getElementById('brkAmount')?.value) || 0);
+      const date = document.getElementById('brkDate')?.value || PayrollStore.todayISO();
+      const signed = Boolean(document.getElementById('brkSigned')?.checked);
+      const fairHearing = Boolean(document.getElementById('brkHearing')?.checked);
+
+      if (!empId || !reason || amount <= 0) {
+        PayrollStore.showToast('Select a staff member, incident reason, and valid amount.', 'warning');
+        return;
+      }
+      store.breakages.push({
+        id: PayrollStore.generateId('brk'),
+        empId,
+        reason,
+        amount,
+        date,
+        signed,
+        fairHearing
+      });
+      evt.target.reset();
+      document.getElementById('brkSigned').checked = true;
+      document.getElementById('brkHearing').checked = true;
+      setDefaultRegisterDates();
+      PayrollStore.saveState();
+      PayrollStore.showToast(
+        signed && fairHearing
+          ? 'Recorded breakage/shortage (capped at 25% of net pay).'
+          : 'Recorded breakage/shortage (held from payroll until signed consent & hearing are checked).',
+        signed && fairHearing ? 'success' : 'warning'
+      );
+    });
+
+    // Staff Loan / Advance Form
+    document.getElementById('loanForm')?.addEventListener('submit', evt => {
+      evt.preventDefault();
+      const store = PayrollStore.getActiveStore();
+      const empId = document.getElementById('loanEmpSelect')?.value;
+      const reason = (document.getElementById('loanReason')?.value || '').trim();
+      const amount = round2(parseFloat(document.getElementById('loanAmount')?.value) || 0);
+      const installments = Math.max(1, parseInt(document.getElementById('loanInstallments')?.value, 10) || 1);
+      const startDate = document.getElementById('loanDate')?.value || PayrollStore.todayISO();
+
+      if (!empId || !reason || amount <= 0) {
+        PayrollStore.showToast('Select a staff member, reason, and valid principal amount.', 'warning');
+        return;
+      }
+      store.loans.push({
+        id: PayrollStore.generateId('loan'),
+        empId,
+        reason,
+        amount,
+        installments,
+        startDate,
+        date: startDate
+      });
+      evt.target.reset();
+      document.getElementById('loanInstallments').value = '2';
+      setDefaultRegisterDates();
+      PayrollStore.saveState();
+      PayrollStore.showToast('Added staff loan/advance schedule.', 'success');
+    });
+
+    // Paid Leave Form
+    document.getElementById('leaveForm')?.addEventListener('submit', evt => {
+      evt.preventDefault();
+      const store = PayrollStore.getActiveStore();
+      const empId = document.getElementById('leaveEmpSelect')?.value;
+      const leaveType = document.getElementById('leaveType')?.value || 'ANNUAL';
+      const date = document.getElementById('leaveDate')?.value || PayrollStore.todayISO();
+      const hours = round2(parseFloat(document.getElementById('leaveHours')?.value) || 0);
+      const notes = (document.getElementById('leaveNotes')?.value || '').trim();
+
+      if (!empId || !date || hours <= 0) {
+        PayrollStore.showToast('Select a staff member, leave date, and paid hours.', 'warning');
+        return;
+      }
+      store.leaveRecords.push({
+        id: PayrollStore.generateId('lv'),
+        empId,
+        leaveType,
+        date,
+        hours,
+        notes
+      });
+      evt.target.reset();
+      document.getElementById('leaveHours').value = '8';
+      setDefaultRegisterDates();
+      PayrollStore.saveState();
+      PayrollStore.showToast(`Logged ${hours.toFixed(2)}h ${leaveType} leave.`, 'success');
+    });
+
+    window.addEventListener('stateChanged', refreshAllRegistersAndPayroll);
+    window.addEventListener('dayLocked', refreshAllRegistersAndPayroll);
+
+    refreshAllRegistersAndPayroll();
+  }
+
+  global.RegistersPayroll = {
+    calculateWeeklyPayroll,
+    calculateMonthlyPayroll,
+    renderStaffTable,
+    renderRegisters,
+    renderPayrollTables
   };
 
-  global.PayrollEngine = PayrollEngine;
-  global.RegistersPayroll = PayrollEngine;
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initRegistersAndPayroll);
+  } else {
+    initRegistersAndPayroll();
+  }
 })(window);
