@@ -19,30 +19,61 @@
       border-color: #3D5973;
     }
     @media print {
-      body * {
-        visibility: hidden !important;
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
       }
-      #payslipPrintModal,
-      #payslipPrintModal * {
-        visibility: visible !important;
+      html, body {
+        background: #FFFFFF !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body > *:not(#payslipPrintModal) {
+        display: none !important;
       }
       #payslipPrintModal {
         position: static !important;
         inset: auto !important;
+        width: 100% !important;
         background: #FFFFFF !important;
         padding: 0 !important;
+        margin: 0 !important;
         overflow: visible !important;
         display: block !important;
+      }
+      #payslipModalShell {
+        max-width: none !important;
+        width: 100% !important;
+        background: #FFFFFF !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+      }
+      #payslipPrintArea {
+        padding: 0 !important;
+        margin: 0 !important;
       }
       .no-print {
         display: none !important;
       }
-      .payslip-card {
+      .payslip-sheet {
         break-inside: avoid !important;
         page-break-inside: avoid !important;
-        margin-bottom: 14px !important;
+        break-after: page !important;
+        page-break-after: always !important;
+        margin: 0 0 12mm 0 !important;
         box-shadow: none !important;
-        border: 1px solid #94A3B8 !important;
+        border: 1px solid #CBD5E1 !important;
+      }
+      .payslip-sheet:last-child {
+        break-after: auto !important;
+        page-break-after: auto !important;
+        margin-bottom: 0 !important;
       }
     }
   </style>
@@ -681,17 +712,69 @@
 
   <!-- BCEA SECTION 32 PAYSLIP PRINT MODAL -->
   <div id="payslipPrintModal" class="hidden fixed inset-0 bg-slate-900/60 z-50 overflow-y-auto p-4">
-    <div class="max-w-4xl mx-auto bg-slate-100 rounded-xl shadow-xl border border-slate-300 overflow-hidden">
-      <div class="no-print bg-white border-b border-slate-300 px-4 py-3 flex items-center justify-between">
+    <div id="payslipModalShell" class="max-w-4xl mx-auto bg-slate-100 rounded-xl shadow-xl border border-slate-300 overflow-hidden">
+      <div class="no-print bg-white border-b border-slate-300 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-bold text-slate-900">BCEA Section 32 Itemized Payslips</h3>
-          <p class="text-[11px] text-slate-500">Use Print / Save as PDF to generate page-break-safe payslips.</p>
+          <p class="text-[11px] text-slate-500">Clean single-page print layout (starts on Page 1; no YTD columns or signatures).</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btnToggleBranchBranding" class="px-3 py-1.5 rounded-lg bg-[#EDF3F8] hover:bg-[#DCE7F2] border border-[#C5D4E2] text-[#1E3B56] text-xs font-semibold">Branch Logo &amp; Header</button>
           <button type="button" onclick="window.print()" class="px-4 py-1.5 rounded-lg bg-[#3D5973] hover:bg-[#2E465C] text-white text-xs font-bold">Print / Save PDF</button>
           <button type="button" id="btnClosePayslipModal" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700">Close</button>
         </div>
       </div>
+
+      <!-- PER-BRANCH LOGO & HEADER SETTINGS DRAWER -->
+      <div id="branchBrandingPanel" class="no-print hidden bg-[#F8FAFC] border-b border-slate-300 px-4 py-3 text-xs space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-slate-800">Branch Payslip Header &amp; Logo (<span id="brandingBranchLabel"></span>)</span>
+          <span class="text-[11px] text-slate-500">Saved automatically per branch in browser storage</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Legal Entity Name</label>
+            <input type="text" id="brandLegalName" placeholder="e.g. Sabino Canyon (Pty) Ltd" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Company Reg No</label>
+            <input type="text" id="brandRegNo" placeholder="e.g. 2021/482910/07" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Street Address</label>
+            <input type="text" id="brandAddress" placeholder="Branch street address &amp; postal code" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Telephone</label>
+            <input type="text" id="brandPhone" placeholder="e.g. +27 (0)22 482 1234" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Email Address</label>
+            <input type="text" id="brandEmail" placeholder="e.g. malmesbury@spur.co.za" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white" />
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">UIF Ref</label>
+              <input type="text" id="brandUifRef" placeholder="U123456789" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">PAYE Ref</label>
+              <input type="text" id="brandPayeRef" placeholder="732019482" class="w-full border border-[#C5D4E2] rounded px-2 py-1 bg-white font-mono" />
+            </div>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="px-2.5 py-1 rounded border border-[#C5D4E2] bg-white hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer">
+              Upload Branch Logo (PNG/JPG/SVG)
+              <input type="file" id="brandLogoFileInput" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden" />
+            </label>
+            <button type="button" id="btnClearBranchLogo" class="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 font-semibold">Remove Logo</button>
+          </div>
+          <button type="button" id="btnSaveBranchBranding" class="px-3.5 py-1 rounded bg-[#2E7D5B] hover:bg-[#236347] text-white font-bold">Save &amp; Refresh Payslips</button>
+        </div>
+      </div>
+
       <div id="payslipPrintArea" class="p-4 space-y-4"></div>
     </div>
   </div>
