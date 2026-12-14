@@ -898,109 +898,526 @@
   }
 
   /* --------------------------------------------------------------------------
-   * 4. BCEA Section 32 Printable / PDF Payslip Generator
+   * 4. BCEA Section 32 Executive Printable / PDF Payslip Generator
+   *    (4-Column Earnings/Deductions — No YTD Columns & No Signature Blocks)
    * -------------------------------------------------------------------------- */
-  function buildPayslipCardHtml(item, type, meta) {
+  let activePayslipContext = { type: 'WEEKLY', singleEmpId: null };
+
+  function numberToWordsInt(n) {
+    const num = Math.floor(Math.max(0, Number(n) || 0));
+    if (num === 0) return 'Zero';
+    const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+      'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+    function chunkToWords(val) {
+      let str = '';
+      if (val >= 100) {
+        str += ones[Math.floor(val / 100)] + ' Hundred';
+        val %= 100;
+        if (val > 0) str += ' and ';
+      }
+      if (val >= 20) {
+        str += tens[Math.floor(val / 10)];
+        if (val % 10 > 0) str += '-' + ones[val % 10];
+      } else if (val > 0) {
+        str += ones[val];
+      }
+      return str;
+    }
+
+    const parts = [];
+    const millions = Math.floor(num / 1000000);
+    const thousands = Math.floor((num % 1000000) / 1000);
+    const remainder = num % 1000;
+
+    if (millions > 0) parts.push(chunkToWords(millions) + ' Million');
+    if (thousands > 0) parts.push(chunkToWords(thousands) + ' Thousand');
+    if (remainder > 0) {
+      if (parts.length > 0 && remainder < 100) {
+        parts.push('and ' + chunkToWords(remainder));
+      } else {
+        parts.push(chunkToWords(remainder));
+      }
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function formatZarInWords(amount) {
+    const val = round2(Math.max(0, Number(amount) || 0));
+    const rands = Math.floor(val);
+    const cents = Math.round((val - rands) * 100);
+    const randWords = numberToWordsInt(rands);
+    const randLabel = rands === 1 ? 'Rand' : 'Rand';
+    if (cents > 0) {
+      const centWords = numberToWordsInt(cents);
+      return `${randWords} ${randLabel} and ${centWords} ${cents === 1 ? 'Cent' : 'Cents'}`;
+    }
+    return `${randWords} ${randLabel} Only`;
+  }
+
+  function formatPayslipDate(isoStr) {
+    const d = PayrollStore.parseISODate(isoStr);
+    if (!d) return String(isoStr || '-');
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${dd} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  function formatPayslipMonthTitle(monthStr) {
+    const [yr, mo] = String(monthStr || '').split('-').map(Number);
+    if (!yr || !mo) return String(monthStr || '');
+    const months = ['January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'];
+    return `${months[mo - 1] || mo} ${yr}`;
+  }
+
+  function maskAccountNumber(acct) {
+    const clean = String(acct || '').replace(/\s+/g, '');
+    if (!clean) return '';
+    if (clean.length <= 4) return clean;
+    return `****${clean.slice(-4)}`;
+  }
+
+  function formatPayBasisLabel(payType) {
+    if (payType === 'MONTHLY_SALARY') return 'Monthly Salaried (EFT)';
+    if (payType === 'WEEKLY_FIXED') return 'Weekly Fixed Wage (EFT)';
+    return 'Weekly Hourly (EFT)';
+  }
+
+  function calculateBceaLeaveBalances(emp, asOfDateIso, store) {
+    const activeStore = store || PayrollStore.getActiveStore();
+    const refDate = PayrollStore.parseISODate(asOfDateIso) || new Date();
+    const startDate = PayrollStore.parseISODate(emp.startDate) || refDate;
+
+    const msPerDay = 86400000;
+    const elapsedDays = Math.max(0, Math.floor((refDate - startDate) / msPerDay));
+    const monthsEmployed = Math.max(0, elapsedDays / 30.4375);
+
+    // BCEA standard accrual: 1.25 days/month (15 days/yr for 5-day week) or 1.5 days/month (18 days/yr for 6-day week)
+    const annualAccrued = round2(Math.min(18, monthsEmployed * 1.25));
+    const sickEntitlement = monthsEmployed < 6 ? Math.max(1, Math.floor(monthsEmployed)) : 30.0;
+    const familyEntitlement = monthsEmployed >= 4 ? 3.0 : 0.0;
+
+    let annualTakenDays = 0;
+    let sickTakenDays = 0;
+    let familyTakenDays = 0;
+
+    const cutoffIso = String(asOfDateIso || PayrollStore.todayISO()).slice(0, 10);
+    (activeStore.leaveRecords || []).forEach(rawLv => {
+      if (rawLv.empId !== emp.id) return;
+      const lv = PayrollStore.normalizeLeaveRecord(rawLv);
+      if (lv.fromDate > cutoffIso) return;
+      const daysEquiv = round2((Number(lv.hours) || 0) / 8);
+      if (lv.leaveType === 'SICK') {
+        sickTakenDays = round2(sickTakenDays + daysEquiv);
+      } else if (lv.leaveType === 'FAMILY') {
+        familyTakenDays = round2(familyTakenDays + daysEquiv);
+      } else {
+        annualTakenDays = round2(annualTakenDays + daysEquiv);
+      }
+    });
+
+    return {
+      annualRemaining: round2(Math.max(0, annualAccrued - annualTakenDays)),
+      sickRemaining: round2(Math.max(0, sickEntitlement - sickTakenDays)),
+      familyRemaining: round2(Math.max(0, familyEntitlement - familyTakenDays))
+    };
+  }
+
+  function buildPayslipCardHtml(item, type, meta, index) {
     const isWeekly = type === 'WEEKLY';
-    const earningsRows = isWeekly
-      ? [
-          ['Normal Hours Pay', `${item.hours.normalHours.toFixed(2)} hrs`, PayrollStore.formatZar(item.basePay)],
-          ['Overtime (1.5x)', `${item.hours.otHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.otHours * item.emp.rate * 1.5))],
-          ['Sunday Pay (1.5x)', `${item.hours.sunHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.sunHours * item.emp.rate * 1.5))],
-          ['Public Holiday (2.0x)', `${item.hours.phHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.phHours * item.emp.rate * 2.0))],
-          ['Night Shift Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)]
-        ]
-      : [
-          ['Basic Monthly Salary', `${item.hours.totalHours.toFixed(2)} POS hrs`, PayrollStore.formatZar(item.basicSalary)]
-        ];
+    const store = PayrollStore.getActiveStore();
 
+    const legalName = meta.legalName || meta.name || 'Company Name';
+    const branchName = meta.name || 'Branch';
+    const showSubLegal = legalName.trim().toLowerCase() !== branchName.trim().toLowerCase();
+    const addressLine = meta.address || meta.location || 'South Africa';
+    const contactLine = meta.contact || '';
+
+    const regBadges = [];
+    if (meta.regNo) regBadges.push(`Reg No: ${PayrollStore.escapeHtml(meta.regNo)}`);
+    if (meta.uifRef) regBadges.push(`UIF Ref: ${PayrollStore.escapeHtml(meta.uifRef)}`);
+    if (meta.payeRef) regBadges.push(`PAYE Ref: ${PayrollStore.escapeHtml(meta.payeRef)}`);
+
+    const logoBlockHtml = meta.logoDataUrl
+      ? `<div class="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0 p-1">
+           <img src="${meta.logoDataUrl}" alt="${PayrollStore.escapeHtml(branchName)} Logo" class="max-w-full max-h-full object-contain" />
+         </div>`
+      : `<div class="w-16 h-16 rounded-lg bg-[#1E3B56] text-white flex flex-col items-center justify-center shrink-0 shadow-2xs border border-[#14293D]">
+           <span class="text-base font-extrabold tracking-wider leading-none">${PayrollStore.escapeHtml((meta.code || 'HR').slice(0, 4))}</span>
+           <span class="text-[8px] uppercase tracking-widest text-slate-300 mt-1">PAYROLL</span>
+         </div>`;
+
+    const periodLabel = isWeekly
+      ? `${formatPayslipDate(item.periodStart)} – ${formatPayslipDate(item.periodEnd)}`
+      : formatPayslipMonthTitle(item.monthStr);
+    const slipSeq = String((index || 0) + 1).padStart(3, '0');
+    const slipNumber = isWeekly
+      ? `${meta.code || 'PS'}-${String(item.periodEnd || '').replace(/-/g, '')}-${item.emp.pilotNumber || slipSeq}`
+      : `${meta.code || 'PS'}-${String(item.monthStr || '').replace('-', '')}-${item.emp.pilotNumber || slipSeq}`;
+
+    // 4-Column Earnings Rows: [Description, Rate, Quantity / Hours, Current Period (ZAR)] — NO YTD Column
+    const earningsRows = [];
+    if (isWeekly) {
+      if (item.emp.payType === 'WEEKLY_FIXED') {
+        earningsRows.push([
+          'Fixed Weekly Wage',
+          PayrollStore.formatZar(item.emp.rate),
+          '1.00 wk',
+          PayrollStore.formatZar(item.basePay)
+        ]);
+      } else {
+        earningsRows.push([
+          'Basic Ordinary Hours (1.0x)',
+          PayrollStore.formatZar(item.emp.rate),
+          `${item.hours.normalHours.toFixed(2)} hrs`,
+          PayrollStore.formatZar(item.basePay)
+        ]);
+        if (item.hours.otHours > 0) {
+          earningsRows.push([
+            'Overtime Hours (1.5x)',
+            PayrollStore.formatZar(round2(item.emp.rate * 1.5)),
+            `${item.hours.otHours.toFixed(2)} hrs`,
+            PayrollStore.formatZar(round2(item.hours.otHours * item.emp.rate * 1.5))
+          ]);
+        }
+        if (item.hours.sunHours > 0) {
+          earningsRows.push([
+            'Sunday Premium Hours (1.5x)',
+            PayrollStore.formatZar(round2(item.emp.rate * 1.5)),
+            `${item.hours.sunHours.toFixed(2)} hrs`,
+            PayrollStore.formatZar(round2(item.hours.sunHours * item.emp.rate * 1.5))
+          ]);
+        }
+        if (item.hours.phHours > 0) {
+          earningsRows.push([
+            'Public Holiday Hours (2.0x)',
+            PayrollStore.formatZar(round2(item.emp.rate * 2.0)),
+            `${item.hours.phHours.toFixed(2)} hrs`,
+            PayrollStore.formatZar(round2(item.hours.phHours * item.emp.rate * 2.0))
+          ]);
+        }
+      }
+      if (item.taxiAmount > 0 || item.hours.taxiTrips > 0) {
+        earningsRows.push([
+          'Night Shift Transport Allowance',
+          'R 10.00',
+          `${item.hours.taxiTrips} trip(s)`,
+          PayrollStore.formatZar(item.taxiAmount)
+        ]);
+      }
+    } else {
+      earningsRows.push([
+        'Basic Monthly Salary',
+        PayrollStore.formatZar(item.basicSalary),
+        item.hours.totalHours > 0 ? `${item.hours.totalHours.toFixed(2)} POS hrs` : '1.00 mo',
+        PayrollStore.formatZar(item.basicSalary)
+      ]);
+    }
+
+    // 4-Column Deductions Rows: [Description, Reference / Rate, Basis, Current Period (ZAR)] — NO YTD Column
     const deductionRows = [];
-    if (!isWeekly) deductionRows.push(['SARS PAYE Income Tax', PayrollStore.formatZar(item.paye)]);
-    deductionRows.push(['UIF Employee Contribution (1%)', PayrollStore.formatZar(item.uifEmp)]);
-    if (isWeekly && item.taxiDed > 0) deductionRows.push(['Taxi', PayrollStore.formatZar(item.taxiDed)]);
-    if (item.uniformDed > 0) deductionRows.push([`Uniform Installment${item.uniformNote ? ` (${item.uniformNote})` : ''}`, PayrollStore.formatZar(item.uniformDed)]);
-    if (item.loanDed > 0) deductionRows.push([`Staff Loan / Advance${item.loanNote ? ` (${item.loanNote})` : ''}`, PayrollStore.formatZar(item.loanDed)]);
-    if (item.breakageDed > 0) deductionRows.push([`Breakage / Shortage${item.breakageNote ? ` (${item.breakageNote})` : ''}`, PayrollStore.formatZar(item.breakageDed)]);
-    if (item.otherDed > 0) deductionRows.push(['Other Authorized Deduction', PayrollStore.formatZar(item.otherDed)]);
+    if (!isWeekly) {
+      deductionRows.push([
+        'PAYE Income Tax (SARS 2026/27)',
+        item.age !== null ? `Age ${item.age} Rebate` : 'Primary Rebate',
+        'Statutory',
+        PayrollStore.formatZar(item.paye)
+      ]);
+    }
+    deductionRows.push([
+      'UIF Employee Contribution (1%)',
+      '1.00%',
+      isWeekly ? 'Cap R4,087.38/wk' : 'Cap R17,712/mo',
+      PayrollStore.formatZar(item.uifEmp)
+    ]);
+    if (isWeekly && item.taxiDed > 0) {
+      deductionRows.push([
+        'Night Shift Taxi Recovery',
+        'R 10.00',
+        `${item.hours.taxiTrips} trip(s)`,
+        PayrollStore.formatZar(item.taxiDed)
+      ]);
+    }
+    if (item.uniformDed > 0) {
+      deductionRows.push([
+        'Uniform Installment (BCEA Sec 34)',
+        item.uniformNote || 'Authorized',
+        'Installment',
+        PayrollStore.formatZar(item.uniformDed)
+      ]);
+    }
+    if (item.loanDed > 0) {
+      deductionRows.push([
+        'Staff Loan / Advance Repayment',
+        item.loanNote || 'Authorized',
+        'Installment',
+        PayrollStore.formatZar(item.loanDed)
+      ]);
+    }
+    if (item.breakageDed > 0) {
+      deductionRows.push([
+        'Breakage / Shortage Recovery',
+        item.breakageNote || 'Signed + Hearing',
+        '25% Net Cap',
+        PayrollStore.formatZar(item.breakageDed)
+      ]);
+    }
+    if (item.otherDed > 0) {
+      deductionRows.push([
+        'Other Authorized Deduction',
+        'Payroll Adjustment',
+        '1.00',
+        PayrollStore.formatZar(item.otherDed)
+      ]);
+    }
 
-    const payoutNote = item.emp.bankName || item.emp.bankAccount
-      ? `Bank EFT: ${PayrollStore.formatZar(item.netPay)} (${item.emp.bankName || 'Bank'} ${item.emp.bankAccount || ''})`
-      : `Net Payout: ${PayrollStore.formatZar(item.netPay)}`;
+    const bankSummary = (item.emp.bankName || item.emp.bankAccount)
+      ? `${item.emp.bankName || 'Bank'} (${maskAccountNumber(item.emp.bankAccount)}${item.emp.branchCode ? ` / ${item.emp.branchCode}` : ''})`
+      : 'Not specified';
+
+    const leaveBal = calculateBceaLeaveBalances(item.emp, item.payDate, store);
+    const sdlRowHtml = !isWeekly
+      ? `<div class="flex justify-between py-0.5">
+           <span class="text-slate-600">Skills Development Levy (SDL 1%):</span>
+           <span class="font-mono font-semibold text-slate-900">${PayrollStore.formatZar(item.sdlEmpr)}</span>
+         </div>`
+      : '';
 
     return `
-      <div class="payslip-card bg-white border border-slate-300 rounded-lg p-4 text-xs text-slate-800 shadow-xs">
-        <div class="flex flex-wrap justify-between items-start border-b border-slate-300 pb-2.5 mb-3 gap-2">
+      <article class="payslip-card bg-white border border-slate-300 rounded-lg p-6 text-xs text-slate-800 shadow-xs">
+        <!-- HEADER BAND -->
+        <div class="flex flex-wrap justify-between items-start gap-4 border-b-2 border-[#1E3B56] pb-4 mb-4">
+          <div class="flex items-start gap-3.5 max-w-xl">
+            ${logoBlockHtml}
+            <div class="space-y-0.5">
+              <div class="text-base font-extrabold text-[#1E3B56] tracking-tight leading-tight">${PayrollStore.escapeHtml(branchName)}</div>
+              ${showSubLegal ? `<div class="text-xs font-bold text-slate-700">${PayrollStore.escapeHtml(legalName)}</div>` : ''}
+              <div class="text-[11px] text-slate-600">${PayrollStore.escapeHtml(addressLine)}</div>
+              ${contactLine ? `<div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(contactLine)}</div>` : ''}
+              ${regBadges.length > 0 ? `<div class="text-[10px] font-mono text-slate-600 pt-0.5">${regBadges.join(' &nbsp;|&nbsp; ')}</div>` : ''}
+            </div>
+          </div>
+
+          <div class="border border-[#B9CDE0] bg-[#F8FAFC] rounded-md px-3.5 py-2.5 min-w-[235px] text-[11px]">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-[#1E3B56] border-b border-slate-200 pb-1 mb-1.5">
+              ${isWeekly ? 'Weekly Wage Payslip' : 'Monthly Salary Payslip'}
+            </div>
+            <div class="flex justify-between gap-3 py-0.5">
+              <span class="text-slate-500 font-semibold">Pay Period:</span>
+              <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(periodLabel)}</span>
+            </div>
+            <div class="flex justify-between gap-3 py-0.5">
+              <span class="text-slate-500 font-semibold">Pay Date:</span>
+              <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(formatPayslipDate(item.payDate))}</span>
+            </div>
+            <div class="flex justify-between gap-3 py-0.5">
+              <span class="text-slate-500 font-semibold">Payslip No:</span>
+              <span class="font-mono font-semibold text-slate-700">${PayrollStore.escapeHtml(slipNumber)}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- EMPLOYEE DETAILS 2-COLUMN GRID -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 bg-[#F8FAFC] border border-slate-200 rounded-md px-4 py-3 mb-4 text-[11px]">
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">Employee Name:</span>
+            <span class="font-bold text-slate-900">${PayrollStore.escapeHtml(item.emp.fullName)}</span>
+          </div>
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">Pilot Employee #:</span>
+            <span class="font-mono font-bold text-slate-900">${PayrollStore.escapeHtml(item.emp.pilotNumber || '-')}</span>
+          </div>
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">ID / Passport No:</span>
+            <span class="font-mono font-semibold text-slate-800">${PayrollStore.escapeHtml(item.emp.idNumber || '-')}</span>
+          </div>
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">Department:</span>
+            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(item.emp.dept))}</span>
+          </div>
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">Job Title:</span>
+            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(item.emp.jobTitle || '-')}</span>
+          </div>
+          <div class="flex justify-between border-b border-slate-200/70 pb-1">
+            <span class="text-slate-500 font-semibold">Employment Date:</span>
+            <span class="font-mono text-slate-800">${PayrollStore.escapeHtml(formatPayslipDate(item.emp.startDate))}</span>
+          </div>
+          <div class="flex justify-between pt-0.5">
+            <span class="text-slate-500 font-semibold">Bank Account (EFT):</span>
+            <span class="font-mono text-slate-800">${PayrollStore.escapeHtml(bankSummary)}</span>
+          </div>
+          <div class="flex justify-between pt-0.5">
+            <span class="text-slate-500 font-semibold">Pay Basis:</span>
+            <span class="font-semibold text-slate-800">${PayrollStore.escapeHtml(formatPayBasisLabel(item.emp.payType))}</span>
+          </div>
+        </div>
+
+        <!-- EARNINGS TABLE (4 COLUMNS — NO YTD) -->
+        <div class="border border-slate-300 rounded-md overflow-hidden mb-3.5">
+          <table class="w-full border-collapse text-[11px]">
+            <thead>
+              <tr class="bg-[#1E3B56] text-white">
+                <th class="px-3 py-1.5 text-left font-bold tracking-wide">EARNINGS DESCRIPTION</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">RATE</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">QTY / HOURS</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-32">AMOUNT (ZAR)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              ${earningsRows.map(er => `
+                <tr>
+                  <td class="px-3 py-1.5 text-slate-800 font-medium">${PayrollStore.escapeHtml(er[0])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(er[1])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(er[2])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono font-semibold text-slate-900">${PayrollStore.escapeHtml(er[3])}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+            <tfoot>
+              <tr class="bg-[#EDF3F8] border-t border-slate-300 font-bold text-slate-900">
+                <td colspan="3" class="px-3 py-1.5 uppercase tracking-wide">GROSS REMUNERATION</td>
+                <td class="px-3 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.gross)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- DEDUCTIONS TABLE (4 COLUMNS — NO YTD) -->
+        <div class="border border-slate-300 rounded-md overflow-hidden mb-4">
+          <table class="w-full border-collapse text-[11px]">
+            <thead>
+              <tr class="bg-[#3D5973] text-white">
+                <th class="px-3 py-1.5 text-left font-bold tracking-wide">DEDUCTIONS DESCRIPTION</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-36">REFERENCE</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-28">BASIS</th>
+                <th class="px-3 py-1.5 text-right font-bold tracking-wide w-32">AMOUNT (ZAR)</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              ${deductionRows.map(dr => `
+                <tr>
+                  <td class="px-3 py-1.5 text-slate-800 font-medium">${PayrollStore.escapeHtml(dr[0])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(dr[1])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono text-slate-600">${PayrollStore.escapeHtml(dr[2])}</td>
+                  <td class="px-3 py-1.5 text-right font-mono font-semibold text-[#7F2D2D]">${PayrollStore.escapeHtml(dr[3])}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+            <tfoot>
+              <tr class="bg-[#FBEAEA]/70 border-t border-slate-300 font-bold text-[#7F2D2D]">
+                <td colspan="3" class="px-3 py-1.5 uppercase tracking-wide">TOTAL DEDUCTIONS</td>
+                <td class="px-3 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.totalDeductions)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <!-- STATUTORY EMPLOYER CONTRIBUTIONS & BCEA LEAVE BALANCES -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 text-[11px]">
+          <div class="border border-slate-200 bg-[#F8FAFC] rounded-md px-3.5 py-2.5">
+            <div class="font-bold text-[#1E3B56] uppercase tracking-wide text-[10px] border-b border-slate-200 pb-1 mb-1.5">
+              Employer Statutory Contributions (Non-Deductible)
+            </div>
+            <div class="flex justify-between py-0.5">
+              <span class="text-slate-600">Employer UIF Contribution (1%):</span>
+              <span class="font-mono font-semibold text-slate-900">${PayrollStore.formatZar(item.uifEmpr)}</span>
+            </div>
+            ${sdlRowHtml}
+          </div>
+
+          <div class="border border-slate-200 bg-[#F8FAFC] rounded-md px-3.5 py-2.5">
+            <div class="font-bold text-[#1E3B56] uppercase tracking-wide text-[10px] border-b border-slate-200 pb-1 mb-1.5">
+              BCEA Leave Balances (Days Remaining)
+            </div>
+            <div class="grid grid-cols-3 gap-2 text-center pt-0.5">
+              <div class="bg-white border border-slate-200 rounded py-1">
+                <div class="text-[10px] text-slate-500">Annual</div>
+                <div class="font-mono font-bold text-slate-900">${leaveBal.annualRemaining.toFixed(2)}</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded py-1">
+                <div class="text-[10px] text-slate-500">Sick</div>
+                <div class="font-mono font-bold text-slate-900">${leaveBal.sickRemaining.toFixed(2)}</div>
+              </div>
+              <div class="bg-white border border-slate-200 rounded py-1">
+                <div class="text-[10px] text-slate-500">Family</div>
+                <div class="font-mono font-bold text-slate-900">${leaveBal.familyRemaining.toFixed(2)}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- HIGHLIGHTED NET PAYOUT CARD (NO SIGNATURES) -->
+        <div class="bg-[#E5F3EC] border-2 border-[#2E7D5B] rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div class="text-sm font-bold text-slate-900">${PayrollStore.escapeHtml(meta.name)}</div>
-            <div class="text-[11px] text-slate-500">${PayrollStore.escapeHtml(meta.location || 'South Africa')} &bull; BCEA Section 32 Itemized Payslip</div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-[#1E523A]">Net Payout via EFT</div>
+            <div class="text-[11px] font-semibold text-slate-800 mt-0.5">${PayrollStore.escapeHtml(formatZarInWords(item.netPay))}</div>
           </div>
           <div class="text-right">
-            <div class="font-bold text-slate-900">${isWeekly ? 'WEEKLY WAGE PAYSLIP' : 'MONTHLY SALARY PAYSLIP'}</div>
-            <div class="text-[11px] font-mono text-slate-600">Period: ${PayrollStore.escapeHtml(item.periodStart)} to ${PayrollStore.escapeHtml(item.periodEnd)}</div>
-            <div class="text-[11px] font-mono text-slate-600">Pay Date: ${PayrollStore.escapeHtml(item.payDate)}</div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-[#1E523A]">NET PAYOUT</div>
+            <div class="text-lg font-extrabold font-mono text-[#1E523A] leading-tight">${PayrollStore.formatZar(item.netPay)}</div>
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 border border-slate-200 rounded p-2 mb-3 text-[11px]">
-          <div><span class="text-slate-500">Employee:</span> <strong>${PayrollStore.escapeHtml(item.emp.fullName)}</strong></div>
-          <div><span class="text-slate-500">Pilot #:</span> <strong class="font-mono">${PayrollStore.escapeHtml(item.emp.pilotNumber || '-')}</strong></div>
-          <div><span class="text-slate-500">ID / Passport:</span> <strong class="font-mono">${PayrollStore.escapeHtml(item.emp.idNumber || '-')}</strong></div>
-          <div><span class="text-slate-500">Department:</span> <strong>${PayrollStore.escapeHtml(PayrollStore.getDeptLabel(item.emp.dept))}</strong></div>
+        <div class="mt-2.5 text-center text-[10px] text-slate-400">
+          Issued in accordance with Section 32 of the Basic Conditions of Employment Act (Act 75 of 1997). Computer-generated payslip.
         </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="border border-slate-200 rounded overflow-hidden">
-            <div class="bg-[#DCE7F2] px-2.5 py-1 font-bold text-slate-800">EARNINGS</div>
-            <table class="w-full text-[11px]">
-              <tbody class="divide-y divide-slate-100">
-                ${earningsRows.map(er => `<tr><td class="px-2.5 py-1">${PayrollStore.escapeHtml(er[0])}</td><td class="px-2 py-1 text-right font-mono text-slate-500">${PayrollStore.escapeHtml(er[1])}</td><td class="px-2.5 py-1 text-right font-mono font-semibold">${PayrollStore.escapeHtml(er[2])}</td></tr>`).join('')}
-              </tbody>
-              <tfoot class="bg-slate-50 font-bold border-t border-slate-200">
-                <tr><td colspan="2" class="px-2.5 py-1.5">GROSS REMUNERATION</td><td class="px-2.5 py-1.5 text-right font-mono">${PayrollStore.formatZar(item.gross)}</td></tr>
-              </tfoot>
-            </table>
-          </div>
-
-          <div class="border border-slate-200 rounded overflow-hidden flex flex-col justify-between">
-            <div>
-              <div class="bg-[#FBEAEA] px-2.5 py-1 font-bold text-[#7F2D2D]">DEDUCTIONS</div>
-              <table class="w-full text-[11px]">
-                <tbody class="divide-y divide-slate-100">
-                  ${deductionRows.map(dr => `<tr><td class="px-2.5 py-1">${PayrollStore.escapeHtml(dr[0])}</td><td class="px-2.5 py-1 text-right font-mono font-semibold text-[#7F2D2D]">${PayrollStore.escapeHtml(dr[1])}</td></tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-            <div class="bg-slate-50 font-bold border-t border-slate-200 px-2.5 py-1.5 flex justify-between text-[11px]">
-              <span>TOTAL DEDUCTIONS</span>
-              <span class="font-mono text-[#7F2D2D]">${PayrollStore.formatZar(item.totalDeductions)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="mt-3 bg-[#E5F3EC] border border-[#BFE0CF] rounded px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div class="text-[11px] text-[#1E523A] font-semibold">${PayrollStore.escapeHtml(payoutNote)}</div>
-          <div class="text-sm font-bold font-mono text-[#1E523A]">NET PAY: ${PayrollStore.formatZar(item.netPay)}</div>
-        </div>
-      </div>
+      </article>
     `;
   }
 
-  function openBatchPayslips(type, singleEmpId) {
-    const modal = document.getElementById('payslipPrintModal');
+  function syncBranchBrandForm() {
+    const meta = PayrollStore.getActiveStoreMeta();
+    if (!meta) return;
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val || '';
+    };
+    const titleEl = document.getElementById('brandBranchTitle');
+    if (titleEl) titleEl.textContent = `${meta.name} (${meta.code})`;
+
+    setVal('brandLegalName', meta.legalName || meta.name);
+    setVal('brandAddress', meta.address || meta.location);
+    setVal('brandContact', meta.contact);
+    setVal('brandRegNo', meta.regNo);
+    setVal('brandUifRef', meta.uifRef);
+    setVal('brandPayeRef', meta.payeRef);
+
+    const statusEl = document.getElementById('brandLogoStatus');
+    if (statusEl) {
+      statusEl.textContent = meta.logoDataUrl ? 'Custom branch logo active' : 'Using branch monogram';
+    }
+  }
+
+  function renderPayslipModalContent() {
     const area = document.getElementById('payslipPrintArea');
-    if (!modal || !area) return;
+    if (!area) return false;
 
     const meta = PayrollStore.getActiveStoreMeta();
+    const { type, singleEmpId } = activePayslipContext;
     const run = type === 'MONTHLY' ? computeMonthlyPayroll() : computeWeeklyPayroll();
     const list = singleEmpId ? run.rows.filter(r => r.emp.id === singleEmpId) : run.rows;
 
     if (list.length === 0) {
       PayrollStore.showToast('No payslip records available for the selected period.', 'warning');
-      return;
+      return false;
     }
 
-    area.innerHTML = list.map(item => buildPayslipCardHtml(item, type, meta)).join('');
-    modal.classList.remove('hidden');
+    syncBranchBrandForm();
+    area.innerHTML = list.map((item, idx) => buildPayslipCardHtml(item, type, meta, idx)).join('');
+    return true;
+  }
+
+  function openBatchPayslips(type, singleEmpId) {
+    const modal = document.getElementById('payslipPrintModal');
+    if (!modal) return;
+    activePayslipContext = { type: type || 'WEEKLY', singleEmpId: singleEmpId || null };
+    if (renderPayslipModalContent()) {
+      modal.classList.remove('hidden');
+    }
   }
 
   function openSinglePayslip(type, empId) {
@@ -1019,6 +1436,57 @@
 
     document.getElementById('btnClosePayslipModal')?.addEventListener('click', () => {
       document.getElementById('payslipPrintModal')?.classList.add('hidden');
+    });
+
+    document.getElementById('btnToggleBranchBrand')?.addEventListener('click', () => {
+      const panel = document.getElementById('branchBrandSettingsPanel');
+      if (!panel) return;
+      syncBranchBrandForm();
+      panel.classList.toggle('hidden');
+    });
+
+    document.getElementById('brandLogoInput')?.addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 1024 * 1024) {
+        PayrollStore.showToast('Please choose a logo image smaller than 1 MB.', 'warning');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof PayrollStore.updateActiveStoreMeta === 'function') {
+          PayrollStore.updateActiveStoreMeta({ logoDataUrl: String(reader.result || '') });
+        }
+        renderPayslipModalContent();
+        PayrollStore.showToast('Uploaded branch logo.', 'success');
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('btnRemoveBranchLogo')?.addEventListener('click', () => {
+      if (typeof PayrollStore.updateActiveStoreMeta === 'function') {
+        PayrollStore.updateActiveStoreMeta({ logoDataUrl: '' });
+      }
+      const inp = document.getElementById('brandLogoInput');
+      if (inp) inp.value = '';
+      renderPayslipModalContent();
+      PayrollStore.showToast('Removed custom branch logo.', 'info');
+    });
+
+    document.getElementById('btnSaveBranchBrand')?.addEventListener('click', () => {
+      const patch = {
+        legalName: (document.getElementById('brandLegalName')?.value || '').trim(),
+        address: (document.getElementById('brandAddress')?.value || '').trim(),
+        contact: (document.getElementById('brandContact')?.value || '').trim(),
+        regNo: (document.getElementById('brandRegNo')?.value || '').trim(),
+        uifRef: (document.getElementById('brandUifRef')?.value || '').trim(),
+        payeRef: (document.getElementById('brandPayeRef')?.value || '').trim()
+      };
+      if (typeof PayrollStore.updateActiveStoreMeta === 'function') {
+        PayrollStore.updateActiveStoreMeta(patch);
+      }
+      renderPayslipModalContent();
+      PayrollStore.showToast('Saved branch payslip header details.', 'success');
     });
 
     window.addEventListener('openPayslip', evt => {
