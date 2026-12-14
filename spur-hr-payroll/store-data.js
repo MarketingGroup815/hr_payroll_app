@@ -51,6 +51,23 @@
     return found ? found.pnlGroup : 'GENERAL';
   }
 
+  function isManagerRole(empOrDept) {
+    if (!empOrDept) return false;
+    if (typeof empOrDept === 'string') {
+      return normalizeDeptCode(empOrDept).startsWith('MANAGER_') || empOrDept.toLowerCase().includes('manager');
+    }
+    const norm = normalizeDeptCode(empOrDept.dept);
+    if (norm.startsWith('MANAGER_')) return true;
+    const title = String(empOrDept.jobTitle || '').toLowerCase();
+    return title.includes('manager');
+  }
+
+  function isTaxiEligibleEmployee(emp) {
+    if (!emp) return true;
+    if (isManagerRole(emp)) return false;
+    return emp.taxiEligible !== false;
+  }
+
   // South African Statutory Public Holidays (2025 - 2027)
   const SA_PUBLIC_HOLIDAYS = new Set([
     // 2025
@@ -218,7 +235,7 @@
       branchCode: String(emp.branchCode || '').trim(),
       uifNonContribReason: String(emp.uifNonContribReason || '').trim(),
       status: emp.status === 'RESIGNED' ? 'RESIGNED' : 'ACTIVE',
-      taxiEligible: emp.taxiEligible !== false,
+      taxiEligible: isManagerRole(emp) ? false : emp.taxiEligible !== false,
       uifExempt: Boolean(emp.uifExempt)
     };
   }
@@ -247,9 +264,10 @@
       hours: decHrs,
       decimalHours: decHrs,
       nsoFlag: Boolean(s.nsoFlag),
-      taxi: Boolean(s.taxi) && !s.nsoFlag && finalMins > 0,
-      taxiTrip: Boolean(s.taxi) && !s.nsoFlag && finalMins > 0 ? 1 : 0,
-      taxiAmount: Boolean(s.taxi) && !s.nsoFlag && finalMins > 0 ? 10 : 0,
+      taxiEligible: matched ? isTaxiEligibleEmployee(matched) : (!isManagerRole(s) && s.taxiEligible !== false),
+      taxi: (matched ? isTaxiEligibleEmployee(matched) : !isManagerRole(s)) && Boolean(s.taxi) && !s.nsoFlag && finalMins > 0,
+      taxiTrip: (matched ? isTaxiEligibleEmployee(matched) : !isManagerRole(s)) && Boolean(s.taxi) && !s.nsoFlag && finalMins > 0 ? 1 : 0,
+      taxiAmount: (matched ? isTaxiEligibleEmployee(matched) : !isManagerRole(s)) && Boolean(s.taxi) && !s.nsoFlag && finalMins > 0 ? 10 : 0,
       locked: Boolean(s.locked)
     });
   }
@@ -587,6 +605,8 @@
     normalizeDeptCode,
     getDeptLabel,
     getPnlDeptGroup,
+    isManagerRole,
+    isTaxiEligibleEmployee,
     SA_PUBLIC_HOLIDAYS,
     escapeHtml,
     formatZar,
