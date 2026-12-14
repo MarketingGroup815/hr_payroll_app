@@ -717,7 +717,7 @@
         decimalHours: 0,
         nsoFlag: true,
         nsoReason: reason,
-        taxiEligible: emp.taxiEligible !== false,
+        taxiEligible: PayrollStore.isTaxiEligibleEmployee(emp),
         taxi: false,
         taxiTrip: 0,
         taxiAmount: 0,
@@ -731,7 +731,7 @@
     const breakShortfallMins = Math.max(0, requiredBreakMins - breakMins);
     const finalMins = Math.max(0, completedRawMins - breakShortfallMins);
     const decimalHours = round2(finalMins / 60);
-    const taxiEligible = emp.taxiEligible !== false;
+    const taxiEligible = PayrollStore.isTaxiEligibleEmployee(emp);
     const earnsTaxi = taxiEligible && finalMins > 0 && maxOutMins > 1080;
     const bceaAlert = finalMins > 660;
 
@@ -770,7 +770,7 @@
 
   function evaluateDailyShiftEntry(entry, emp) {
     const e = Object.assign({}, entry);
-    const taxiEligible = emp ? Boolean(emp.taxiEligible) : (e.taxiEligible !== false);
+    const taxiEligible = emp ? PayrollStore.isTaxiEligibleEmployee(emp) : (!PayrollStore.isManagerRole(e) && e.taxiEligible !== false);
     const nsoFlag = Boolean(e.nsoFlag);
     const finalMins = nsoFlag
       ? 0
@@ -1184,7 +1184,7 @@
       const rawMins = outM - inM;
       const finalMins = Math.max(0, rawMins - brkMins);
       const decHrs = round2(finalMins / 60);
-      const earnsTaxi = emp.taxiEligible !== false && finalMins > 0 && outM > 1080;
+      const earnsTaxi = PayrollStore.isTaxiEligibleEmployee(emp) && finalMins > 0 && outM > 1080;
 
       const updated = PayrollStore.normalizeShiftEntry({
         id: entry.id || PayrollStore.generateId('shf'),
@@ -1209,7 +1209,7 @@
         decimalHours: decHrs,
         nsoFlag: false,
         nsoReason: '',
-        taxiEligible: emp.taxiEligible !== false,
+        taxiEligible: PayrollStore.isTaxiEligibleEmployee(emp),
         taxi: earnsTaxi,
         taxiTrip: earnsTaxi ? 1 : 0,
         taxiAmount: earnsTaxi ? 10 : 0,
