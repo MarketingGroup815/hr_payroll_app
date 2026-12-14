@@ -521,18 +521,16 @@
       <div class="bg-white border border-[#D8E2EC] rounded-xl p-5 shadow-2xs space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="text-base font-bold text-slate-900">Weekly Wage Run &amp; 10% Cash Draw — <span id="payWeekTitle" class="text-[#3D5973]"></span></h2>
-            <p class="text-xs text-slate-500">Includes ordinary, 1.5x Sunday/OT, 2.0x Public Holiday, R10 Night Taxi, 1% UIF, and BCEA Sec 34 capped deductions.</p>
+            <h2 class="text-base font-bold text-slate-900">Weekly Wage Run — <span id="payWeekTitle" class="text-[#3D5973]"></span></h2>
+            <p class="text-xs text-slate-500">Includes ordinary, 1.5x Sunday/OT, 2.0x Public Holiday, R10 Night Shift Allowance, 1% UIF, Taxi deduction, and BCEA Sec 34 capped deductions.</p>
           </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div class="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3"><div class="text-[11px] text-slate-500">Gross Wages</div><div id="wkKpiGross" class="text-sm font-bold font-mono">R 0.00</div></div>
           <div class="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3"><div class="text-[11px] text-slate-500">UIF (1% Emp)</div><div id="wkKpiUif" class="text-sm font-bold font-mono">R 0.00</div></div>
           <div class="bg-[#FDF4F4] border border-[#F2D5D5] rounded-lg p-3"><div class="text-[11px] text-[#7F2D2D]">Total Deductions</div><div id="wkKpiDed" class="text-sm font-bold font-mono text-[#7F2D2D]">R 0.00</div></div>
           <div class="bg-[#F1F9F5] border border-[#CFE8DC] rounded-lg p-3"><div class="text-[11px] text-[#1E523A]">Total Net Pay</div><div id="wkKpiNet" class="text-sm font-bold font-mono text-[#1E523A]">R 0.00</div></div>
-          <div class="bg-[#FCF7EE] border border-[#EFE0C4] rounded-lg p-3"><div class="text-[11px] text-[#73511B]">10% Cash Draw</div><div id="wkKpiCash10" class="text-sm font-bold font-mono text-[#73511B]">R 0.00</div></div>
-          <div class="bg-[#F2F7FC] border border-[#D4E2F0] rounded-lg p-3"><div class="text-[11px] text-[#234869]">90% Bank EFT</div><div id="wkKpiBank90" class="text-sm font-bold font-mono text-[#234869]">R 0.00</div></div>
         </div>
 
         <div class="overflow-x-auto border border-[#D8E2EC] rounded-lg">
@@ -543,10 +541,11 @@
                 <th class="p-2 text-right">Rate</th>
                 <th class="p-2 text-right">Base Pay</th>
                 <th class="p-2 text-right">Sun / OT / PH</th>
-                <th class="p-2 text-right">Taxi &amp; Meal</th>
+                <th class="p-2 text-right">Night Shift Allowance</th>
                 <th class="p-2 text-right">Bonus (R)</th>
                 <th class="p-2 text-right">Gross</th>
                 <th class="p-2 text-right">UIF (1%)</th>
+                <th class="p-2 text-right">Taxi</th>
                 <th class="p-2 text-right">Brk / Uni</th>
                 <th class="p-2 text-right">Loan</th>
                 <th class="p-2 text-right">Other (R)</th>
