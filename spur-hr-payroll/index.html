@@ -294,6 +294,33 @@
       line-height: 1.2;
     }
 
+    /* =====================================================================
+       ON-SCREEN PAYSLIP POPUP ENLARGEMENT (SCREEN ONLY — PDF UNCHANGED)
+       ===================================================================== */
+    @media screen {
+      #payslipPrintModal {
+        padding: 20px;
+      }
+      #payslipPrintShell {
+        max-width: 1120px;
+        width: 95vw;
+      }
+      #payslipPrintArea {
+        padding: 20px;
+      }
+      #payslipPrintArea .ps-card,
+      #payslipPrintArea .payslip-card {
+        zoom: 1.35;
+        margin-bottom: 18px;
+      }
+    }
+    @media screen and (max-width: 900px) {
+      #payslipPrintArea .ps-card,
+      #payslipPrintArea .payslip-card {
+        zoom: 1.1;
+      }
+    }
+
     @media print {
       @page {
         size: A4 portrait;
