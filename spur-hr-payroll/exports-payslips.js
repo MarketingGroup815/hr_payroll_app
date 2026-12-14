@@ -194,13 +194,12 @@
       const uifEmp = round2(uifBase * 0.01);
       const uifEmpr = round2(uifBase * 0.01);
 
-      const preRegisterNet = round2(gross - uifEmp);
+      const taxiDed = taxiAmount;
+      const preRegisterNet = round2(gross - uifEmp - taxiDed);
       const inst = getPeriodInstallmentDeductions(emp, 'WEEKLY', monIso, preRegisterNet, store);
 
-      const totalDeductions = round2(uifEmp + inst.uniformDed + inst.loanDed + inst.breakageDed + otherDed);
+      const totalDeductions = round2(uifEmp + taxiDed + inst.uniformDed + inst.loanDed + inst.breakageDed + otherDed);
       const netPay = round2(Math.max(0, gross - totalDeductions));
-      const cash10 = round2(netPay * 0.10);
-      const bank90 = round2(netPay - cash10);
 
       rows.push({
         emp,
@@ -211,6 +210,7 @@
         basePay,
         premiumPay,
         taxiAmount,
+        taxiDed,
         mealAllowance,
         bonus,
         taxableGross,
@@ -226,9 +226,7 @@
         breakageNote: inst.breakageNote,
         otherDed,
         totalDeductions,
-        netPay,
-        cash10,
-        bank90
+        netPay
       });
     });
 
@@ -361,9 +359,9 @@
       'Branch Code', 'Pay Period Start', 'Pay Period End', 'Pilot #', 'Employee Name',
       'SA ID / Passport', 'Department', 'P&L Group', 'Normal Hrs', 'OT 1.5x Hrs',
       'Sun 1.5x Hrs', 'PH 2.0x Hrs', 'Base Pay (R)', 'Overtime/Sun/PH (R)',
-      'Taxi Allowance (R)', 'Meals (R)', 'Bonus (R)', 'Gross Pay (R)',
-      'UIF Emp 1% (R)', 'UIF Empr 1% (R)', 'Uniform (R)', 'Loan (R)',
-      'Breakage (R)', 'Other Ded (R)', 'Net Pay (R)', 'Cash 10% (R)', 'Bank EFT 90% (R)',
+      'Night Shift Allowance (R)', 'Meals (R)', 'Bonus (R)', 'Gross Pay (R)',
+      'UIF Emp 1% (R)', 'UIF Empr 1% (R)', 'Taxi Ded (R)', 'Uniform (R)', 'Loan (R)',
+      'Breakage (R)', 'Other Ded (R)', 'Net Pay (R)',
       'Bank Name', 'Account Number', 'Branch Code'
     ];
 
@@ -388,13 +386,12 @@
       r.gross.toFixed(2),
       r.uifEmp.toFixed(2),
       r.uifEmpr.toFixed(2),
+      r.taxiDed.toFixed(2),
       r.uniformDed.toFixed(2),
       r.loanDed.toFixed(2),
       r.breakageDed.toFixed(2),
       r.otherDed.toFixed(2),
       r.netPay.toFixed(2),
-      r.cash10.toFixed(2),
-      r.bank90.toFixed(2),
       r.emp.bankName,
       r.emp.bankAccount,
       r.emp.branchCode
@@ -801,7 +798,7 @@
     const wkAoa = [
       [`${meta.name} — Weekly Wage Run (${wk.weekStart} to ${wk.weekEnd})`],
       [],
-      ['Pilot #', 'Employee Name', 'Department', 'Base Pay', 'OT/Sun/PH', 'Night Taxi', 'Meals', 'Bonus', 'Gross Pay', 'UIF 1%', 'Uniform', 'Loan', 'Breakage', 'Other Ded', 'Net Pay', 'Cash 10%', 'Bank EFT 90%']
+      ['Pilot #', 'Employee Name', 'Department', 'Base Pay', 'OT/Sun/PH', 'Night Shift Allowance', 'Meals', 'Bonus', 'Gross Pay', 'UIF 1%', 'Taxi', 'Uniform', 'Loan', 'Breakage', 'Other Ded', 'Net Pay']
     ];
     wk.rows.forEach(r => {
       const rn = wkAoa.length + 1;
@@ -816,13 +813,12 @@
         r.bonus,
         { f: `ROUND(SUM(D${rn}:F${rn}),2)` },
         r.uifEmp,
+        r.taxiDed,
         r.uniformDed,
         r.loanDed,
         r.breakageDed,
         r.otherDed,
-        { f: `ROUND(I${rn}-SUM(J${rn}:N${rn}),2)` },
-        { f: `ROUND(O${rn}*0.1,2)` },
-        { f: `ROUND(O${rn}-P${rn},2)` }
+        { f: `ROUND(I${rn}-SUM(J${rn}:O${rn}),2)` }
       ]);
     });
     if (wk.rows.length > 0) {
@@ -841,8 +837,7 @@
         { f: `ROUND(SUM(M4:M${endR}),2)` },
         { f: `ROUND(SUM(N4:N${endR}),2)` },
         { f: `ROUND(SUM(O4:O${endR}),2)` },
-        { f: `ROUND(SUM(P4:P${endR}),2)` },
-        { f: `ROUND(SUM(Q4:Q${endR}),2)` }
+        { f: `ROUND(SUM(P4:P${endR}),2)` }
       ]);
     }
     const wsWk = XLSX.utils.aoa_to_sheet(wkAoa);
@@ -912,7 +907,7 @@
           ['Overtime (1.5x)', `${item.hours.otHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.otHours * item.emp.rate * 1.5))],
           ['Sunday Pay (1.5x)', `${item.hours.sunHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.sunHours * item.emp.rate * 1.5))],
           ['Public Holiday (2.0x)', `${item.hours.phHours.toFixed(2)} hrs`, PayrollStore.formatZar(round2(item.hours.phHours * item.emp.rate * 2.0))],
-          ['Night Shift Taxi Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)]
+          ['Night Shift Allowance', `${item.hours.taxiTrips} trip(s)`, PayrollStore.formatZar(item.taxiAmount)]
         ]
       : [
           ['Basic Monthly Salary', `${item.hours.totalHours.toFixed(2)} POS hrs`, PayrollStore.formatZar(item.basicSalary)]
@@ -921,14 +916,15 @@
     const deductionRows = [];
     if (!isWeekly) deductionRows.push(['SARS PAYE Income Tax', PayrollStore.formatZar(item.paye)]);
     deductionRows.push(['UIF Employee Contribution (1%)', PayrollStore.formatZar(item.uifEmp)]);
+    if (isWeekly && item.taxiDed > 0) deductionRows.push(['Taxi', PayrollStore.formatZar(item.taxiDed)]);
     if (item.uniformDed > 0) deductionRows.push([`Uniform Installment${item.uniformNote ? ` (${item.uniformNote})` : ''}`, PayrollStore.formatZar(item.uniformDed)]);
     if (item.loanDed > 0) deductionRows.push([`Staff Loan / Advance${item.loanNote ? ` (${item.loanNote})` : ''}`, PayrollStore.formatZar(item.loanDed)]);
     if (item.breakageDed > 0) deductionRows.push([`Breakage / Shortage${item.breakageNote ? ` (${item.breakageNote})` : ''}`, PayrollStore.formatZar(item.breakageDed)]);
     if (item.otherDed > 0) deductionRows.push(['Other Authorized Deduction', PayrollStore.formatZar(item.otherDed)]);
 
-    const payoutNote = isWeekly
-      ? `10% Cash Draw: ${PayrollStore.formatZar(item.cash10)}  |  90% Bank EFT: ${PayrollStore.formatZar(item.bank90)}`
-      : `Bank EFT: ${PayrollStore.formatZar(item.netPay)} (${item.emp.bankName || 'Bank'} ${item.emp.bankAccount || ''})`;
+    const payoutNote = item.emp.bankName || item.emp.bankAccount
+      ? `Bank EFT: ${PayrollStore.formatZar(item.netPay)} (${item.emp.bankName || 'Bank'} ${item.emp.bankAccount || ''})`
+      : `Net Payout: ${PayrollStore.formatZar(item.netPay)}`;
 
     return `
       <div class="payslip-card bg-white border border-slate-300 rounded-lg p-4 text-xs text-slate-800 shadow-xs">
